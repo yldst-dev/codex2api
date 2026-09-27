@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -21,8 +22,15 @@ func prepareBody(body []byte) ([]byte, error) {
 	}
 	needInstructions := !nonEmptyJSONString(root["instructions"])
 	needEffort := effortIsMinimal(root["reasoning"])
-	if !needInstructions && !needEffort {
+	input, inputChanged, err := normalizeInput(root["input"])
+	if err != nil {
+		return nil, err
+	}
+	if !needInstructions && !needEffort && !inputChanged {
 		return body, nil
+	}
+	if inputChanged {
+		root["input"] = input
 	}
 	if needInstructions {
 		encoded, err := marshalJSON(strings.TrimSpace(defaultInstructions))
@@ -44,6 +52,125 @@ func prepareBody(body []byte) ([]byte, error) {
 		root["reasoning"] = encoded
 	}
 	return marshalJSON(root)
+}
+
+func normalizeInput(raw json.RawMessage) (json.RawMessage, bool, error) {
+	var items []json.RawMessage
+	if len(raw) == 0 || json.Unmarshal(raw, &items) != nil {
+		return raw, false, nil
+	}
+	changed := false
+	for i, item := range items {
+		next, ok, err := normalizeMessage(item)
+		if err != nil {
+			return nil, false, fmt.Errorf("input[%d].%w", i, err)
+		}
+		if ok {
+			items[i] = next
+			changed = true
+		}
+	}
+	if !changed {
+		return raw, false, nil
+	}
+	out, err := marshalJSON(items)
+	return out, true, err
+}
+
+func normalizeMessage(raw json.RawMessage) (json.RawMessage, bool, error) {
+	var msg map[string]json.RawMessage
+	if json.Unmarshal(raw, &msg) != nil || msg == nil {
+		return raw, false, nil
+	}
+	var parts []json.RawMessage
+	if json.Unmarshal(msg["content"], &parts) != nil {
+		return raw, false, nil
+	}
+	var role string
+	_ = json.Unmarshal(msg["role"], &role)
+	changed := false
+	for i, part := range parts {
+		next, ok, err := normalizePart(part, role)
+		if err != nil {
+			return nil, false, fmt.Errorf("content[%d]: %w", i, err)
+		}
+		if ok {
+			parts[i] = next
+			changed = true
+		}
+	}
+	if !changed {
+		return raw, false, nil
+	}
+	content, err := marshalJSON(parts)
+	if err != nil {
+		return nil, false, err
+	}
+	msg["content"] = content
+	out, err := marshalJSON(msg)
+	return out, true, err
+}
+
+func normalizePart(raw json.RawMessage, role string) (json.RawMessage, bool, error) {
+	var part map[string]json.RawMessage
+	if json.Unmarshal(raw, &part) != nil || part == nil {
+		return raw, false, nil
+	}
+	var kind string
+	_ = json.Unmarshal(part["type"], &kind)
+	switch kind {
+	case "text":
+		textType := "input_text"
+		if role == "assistant" {
+			textType = "output_text"
+		}
+		part["type"] = json.RawMessage(`"` + textType + `"`)
+	case "image_url", "input_image":
+		if kind == "input_image" && len(part["image_url"]) == 0 {
+			return raw, false, nil
+		}
+		url, detail, isObject, err := imageURL(part["image_url"])
+		if err != nil {
+			return nil, false, err
+		}
+		if kind == "input_image" && !isObject {
+			return raw, false, nil
+		}
+		part["type"] = json.RawMessage(`"input_image"`)
+		encoded, err := marshalJSON(url)
+		if err != nil {
+			return nil, false, err
+		}
+		part["image_url"] = encoded
+		if detail != "" && len(part["detail"]) == 0 {
+			encoded, err := marshalJSON(detail)
+			if err != nil {
+				return nil, false, err
+			}
+			part["detail"] = encoded
+		}
+	default:
+		return raw, false, nil
+	}
+	out, err := marshalJSON(part)
+	return out, true, err
+}
+
+func imageURL(raw json.RawMessage) (url, detail string, isObject bool, err error) {
+	if len(raw) == 0 {
+		return "", "", false, errors.New("image_url is missing")
+	}
+	if json.Unmarshal(raw, &url) == nil {
+		return url, "", false, nil
+	}
+	var obj struct {
+		URL    string `json:"url"`
+		Detail string `json:"detail"`
+	}
+	if json.Unmarshal(raw, &obj) != nil || strings.TrimSpace(obj.URL) == "" {
+		return "", "", false, errors.New("image_url must be a URL string or an object with a url")
+	}
+	return obj.URL, obj.Detail, true, nil
 }
 
 func marshalJSON(v any) ([]byte, error) {

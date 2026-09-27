@@ -426,6 +426,53 @@ curl -N http://127.0.0.1:8080/v1/responses \
 
 `reasoning.effort`는 생략할 수 있습니다. 생략하면 게이트웨이가 값을 채우지 않고 업스트림 기본값을 씁니다. `none`과 `low`는 확인된 값입니다. `minimal`만 전달 전에 `none`으로 바뀝니다.
 
+### 이미지 입력 (비전)
+
+`input`의 메시지 `content`에 이미지를 넣으면 모델이 이미지를 보고 답합니다. 게이트웨이 설정은 따로 없습니다.
+
+```bash
+IMG=$(base64 < photo.png | tr -d '\n')
+curl -N http://127.0.0.1:8080/v1/responses \
+  -H "Authorization: Bearer $CODEX_GATEWAY_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "MODEL_NAME",
+    "store": false,
+    "stream": true,
+    "input": [{
+      "role": "user",
+      "content": [
+        {"type": "input_text", "text": "이 사진에 무엇이 있나요?"},
+        {"type": "input_image", "image_url": "data:image/png;base64,'"$IMG"'"}
+      ]
+    }]
+  }'
+```
+
+2026-09-27에 실제로 확인한 내용입니다.
+
+| 항목 | 결과 |
+| --- | --- |
+| 형식 | PNG, JPEG를 `data:` URL(base64)로 보내면 됩니다 |
+| 인터넷 이미지 | `"image_url": "https://..."`도 됩니다. 업스트림이 직접 받아 갑니다 |
+| 이미지 여러 장 | 한 메시지에 여러 개 넣을 수 있습니다 |
+| `detail` | `"low"`면 입력 토큰이 약 절반(442에서 205)으로 줄고, 간단한 글자와 도형은 그대로 읽었습니다 |
+| 크기 | 1900x1900 PNG 9.5MB(요청 본문 13MB)까지 확인했습니다. 게이트웨이 요청 상한은 32MB이고, base64는 원본보다 약 1.33배 커집니다 |
+| 모델 | `gpt-6-astra`, `gpt-5.6-luna`, `gpt-daybreak-blue-latest`에서 확인했습니다 |
+
+Chat Completions 형식의 내용 조각도 받습니다. 업스트림은 이 형식을 거절하므로 게이트웨이가 보내기 전에 Responses 형식으로 바꿉니다.
+
+| 보낸 조각 | 게이트웨이가 바꾼 조각 |
+| --- | --- |
+| `{"type":"text","text":...}` | 사용자 메시지는 `input_text`, assistant 메시지는 `output_text` |
+| `{"type":"image_url","image_url":{"url":...,"detail":...}}` | `{"type":"input_image","image_url":...,"detail":...}` |
+| `{"type":"image_url","image_url":"..."}` | `{"type":"input_image","image_url":"..."}` |
+| `{"type":"input_image","image_url":{"url":...}}` | `image_url`을 문자열로 폅니다 |
+
+이미 Responses 형식인 조각은 바꾸지 않습니다. `image_url`이 없거나 URL이 비어 있으면 `400`과 함께 어느 조각이 잘못됐는지(`input[0].content[1]: ...`) 알려 줍니다.
+
+이미지는 입력 토큰을 많이 씁니다. 3000x3000 이미지 한 장이 약 10,600 토큰이었습니다. 대화 기록을 다시 보낼 때는 지난 이미지를 빼거나 `detail: "low"`를 쓰는 편이 좋습니다.
+
 ### fast 모드
 
 요청 본문에 `"service_tier": "priority"`를 넣으면 Codex fast 모드로 처리됩니다. Codex CLI의 `/fast on`과 같은 기능이고, 게이트웨이는 이 값을 그대로 넘기므로 따로 켤 설정은 없습니다.
