@@ -18,6 +18,7 @@ import (
 	"codex-gateway/internal/config"
 	"codex-gateway/internal/gateway"
 	"codex-gateway/internal/oauth"
+	"codex-gateway/internal/telegram"
 	"codex-gateway/internal/update"
 )
 
@@ -33,11 +34,32 @@ func (a *app) serve() error {
 	}()
 	codex := &codexversion.Watcher{Store: a.store}
 	go codex.Run(ctx)
+	tgClient := telegram.NewClient("")
+	tgNotifier := &telegram.Notifier{Store: a.store, Client: tgClient}
+	a.tokens.OnAutoRefresh = tgNotifier.NotifyAutoRefresh
+	refreshCtx, stopRefresh := context.WithCancel(ctx)
+	refreshDone := make(chan struct{})
+	refreshStarted := false
+	startRefresh := func() {
+		refreshStarted = true
+		go func() {
+			defer close(refreshDone)
+			a.tokens.RunAutoRefresh(refreshCtx)
+		}()
+	}
+	stopAndWaitRefresh := func() {
+		stopRefresh()
+		if refreshStarted {
+			<-refreshDone
+		}
+	}
+	defer stopAndWaitRefresh()
 
 	if a.cfg.AdminListen == "" {
 		if err := runner.Start(a.cfg.Listen); err != nil {
 			return err
 		}
+		startRefresh()
 		fmt.Fprintf(a.err, "Listening on %s\nAdmin page is off.\n", a.cfg.Listen)
 		<-ctx.Done()
 		return nil
@@ -88,6 +110,7 @@ func (a *app) serve() error {
 		Access:       access,
 		Version:      buildinfo.Version,
 		Codex:        codex,
+		Telegram:     tgClient,
 		Updates:      update.NewClient(),
 		UpdateMode:   mode,
 		Executable:   exe,
@@ -99,11 +122,13 @@ func (a *app) serve() error {
 			cancelAdmin()
 		},
 	}
+	startRefresh()
 	if err := srv.Serve(adminCtx, ln); err != nil {
 		return err
 	}
 	select {
 	case <-restart:
+		stopAndWaitRefresh()
 		return a.reexec(runner, exe)
 	default:
 		return nil

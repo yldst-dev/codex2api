@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -21,12 +22,14 @@ import (
 )
 
 const (
-	OAuthActive  = "active"
-	OAuthReauth  = "reauth_required"
-	KeyActive    = "active"
-	KeyRevoked   = "revoked"
-	DBFile       = "gateway.db"
-	metaKeyCheck = "master_key_check"
+	OAuthActive          = "active"
+	OAuthReauth          = "reauth_required"
+	KeyActive            = "active"
+	KeyRevoked           = "revoked"
+	DBFile               = "gateway.db"
+	metaKeyCheck         = "master_key_check"
+	metaTelegramChatID   = "telegram_chat_id"
+	metaTelegramBotToken = "telegram_bot_token"
 )
 
 var ErrRevoked = errors.New("api key is revoked")
@@ -60,6 +63,11 @@ type APIKey struct {
 	CreatedAt  time.Time
 	LastUsedAt *time.Time
 	RevokedAt  *time.Time
+}
+
+type TelegramConfig struct {
+	ChatID   string
+	BotToken string
 }
 
 type Store struct {
@@ -191,6 +199,68 @@ func (s *Store) SetMeta(ctx context.Context, key, value string) error {
 INSERT INTO meta(key, value) VALUES(?, ?)
 ON CONFLICT(key) DO UPDATE SET value = excluded.value
 `, key, value)
+	return err
+}
+
+func (s *Store) LoadTelegram(ctx context.Context) (TelegramConfig, error) {
+	chatID, err := s.Meta(ctx, metaTelegramChatID)
+	if err != nil {
+		return TelegramConfig{}, err
+	}
+	encodedToken, err := s.Meta(ctx, metaTelegramBotToken)
+	if err != nil {
+		return TelegramConfig{}, err
+	}
+	if chatID == "" && encodedToken == "" {
+		return TelegramConfig{}, nil
+	}
+	var botToken string
+	if encodedToken != "" {
+		sealed, err := base64.StdEncoding.DecodeString(encodedToken)
+		if err != nil {
+			return TelegramConfig{}, fmt.Errorf("decode telegram bot token: %w", err)
+		}
+		botToken, err = s.open(sealed, metaTelegramBotToken)
+		if err != nil {
+			return TelegramConfig{}, fmt.Errorf("decrypt telegram bot token: %w", err)
+		}
+	}
+	return TelegramConfig{ChatID: chatID, BotToken: botToken}, nil
+}
+
+func (s *Store) SaveTelegram(ctx context.Context, cfg TelegramConfig) error {
+	if cfg.ChatID == "" || cfg.BotToken == "" {
+		return fmt.Errorf("telegram chat id and bot token are required")
+	}
+	sealed, err := s.seal([]byte(cfg.BotToken), metaTelegramBotToken)
+	if err != nil {
+		return err
+	}
+	encoded := base64.StdEncoding.EncodeToString(sealed)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, pair := range [][2]string{
+		{metaTelegramChatID, cfg.ChatID},
+		{metaTelegramBotToken, encoded},
+	} {
+		if _, err := tx.ExecContext(ctx, `
+INSERT INTO meta(key, value) VALUES(?, ?)
+ON CONFLICT(key) DO UPDATE SET value = excluded.value
+`, pair[0], pair[1]); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return s.tighten()
+}
+
+func (s *Store) DeleteTelegram(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM meta WHERE key IN (?, ?)`, metaTelegramChatID, metaTelegramBotToken)
 	return err
 }
 

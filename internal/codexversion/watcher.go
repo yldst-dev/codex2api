@@ -119,7 +119,19 @@ func (w *Watcher) latest(ctx context.Context) (string, error) {
 	req.Header.Set("User-Agent", "codex-gateway-version-check")
 	client := w.HTTP
 	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
+		requireHTTPS := strings.HasPrefix(strings.ToLower(strings.TrimSpace(url)), "https://")
+		client = &http.Client{
+			Timeout: 30 * time.Second,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 5 {
+					return errors.New("too many redirects")
+				}
+				if requireHTTPS && req.URL.Scheme != "https" {
+					return errors.New("refusing a non-https redirect")
+				}
+				return nil
+			},
+		}
 	}
 	resp, err := client.Do(req)
 	if err != nil {

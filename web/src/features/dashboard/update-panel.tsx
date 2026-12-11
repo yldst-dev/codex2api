@@ -35,7 +35,7 @@ export function UpdatePanel({ state, codex, refresh }: UpdatePanelProps) {
         <CardTitle>업데이트</CardTitle>
         <CardDescription>GitHub 릴리스에서 새 버전을 받아 체크섬을 확인한 뒤 교체합니다.</CardDescription>
         <CardAction>
-          <Badge variant="outline" className="font-mono">
+          <Badge variant="outline">
             {state.current}
           </Badge>
         </CardAction>
@@ -57,11 +57,16 @@ export function UpdatePanel({ state, codex, refresh }: UpdatePanelProps) {
                 <AlertTitle>{latest.tag} 버전이 나왔습니다</AlertTitle>
                 <AlertDescription className="flex flex-col gap-3">
                   <span>
-                    {formatDate(latest.published_at)}에 배포되었습니다.{" "}
-                    <a className="underline underline-offset-4" href={latest.url} target="_blank" rel="noopener noreferrer">
-                      바뀐 점 보기
-                      <ExternalLinkIcon className="ml-1 inline size-3" />
-                    </a>
+                    {formatDate(latest.published_at)}에 배포되었습니다.
+                    {latest.url.startsWith("https://") && (
+                      <>
+                        {" "}
+                        <a className="underline underline-offset-4" href={latest.url} target="_blank" rel="noopener noreferrer">
+                          바뀐 점 보기
+                          <ExternalLinkIcon className="ml-1 inline size-3" />
+                        </a>
+                      </>
+                    )}
                   </span>
                   {state.supported && (
                     <span>
@@ -154,8 +159,8 @@ export function UpdatePanel({ state, codex, refresh }: UpdatePanelProps) {
           </div>
           <Facts
             items={[
-              { term: "지금 쓰는 버전", value: <span className="font-mono text-xs">{codex.version}</span> },
-              { term: "기본 버전", value: <span className="font-mono text-xs">{codex.builtin}</span> },
+              { term: "지금 쓰는 버전", value: <span className="text-xs">{codex.version}</span> },
+              { term: "기본 버전", value: <span className="text-xs">{codex.builtin}</span> },
               { term: "마지막 확인", value: codex.checked_at ? formatDate(codex.checked_at) : "시작 후 10초 안에 확인합니다" },
             ]}
           />

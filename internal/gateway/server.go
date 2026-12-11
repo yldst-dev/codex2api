@@ -223,6 +223,7 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, upstream *http
 	}
 	defer resp.Body.Close()
 	copyResponseHeaders(w.Header(), resp.Header)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if resp.StatusCode == http.StatusNotModified {
 		w.WriteHeader(resp.StatusCode)
 		return
@@ -283,11 +284,7 @@ func (g *Gateway) modelsEndpoint(r *http.Request) (string, error) {
 		return "", err
 	}
 	q := u.Query()
-	clientVersion := strings.TrimSpace(r.URL.Query().Get("client_version"))
-	if clientVersion == "" {
-		clientVersion = oauth.ClientVersion()
-	}
-	q.Set("client_version", clientVersion)
+	q.Set("client_version", oauth.HeaderVersion(r.URL.Query().Get("client_version")))
 	u.RawQuery = q.Encode()
 	return u.String(), nil
 }
@@ -299,7 +296,7 @@ func bearer(r *http.Request) (string, error) {
 		return "", errors.New("missing bearer token")
 	}
 	tokenValue := strings.TrimSpace(value[len(scheme):])
-	if tokenValue == "" || strings.ContainsAny(tokenValue, " \r\n") {
+	if tokenValue == "" || len(tokenValue) > 256 || strings.ContainsAny(tokenValue, " \r\n") {
 		return "", errors.New("missing bearer token")
 	}
 	return tokenValue, nil

@@ -111,3 +111,37 @@ func openStore(t *testing.T) *Store {
 	t.Cleanup(func() { _ = st.Close() })
 	return st
 }
+
+func TestTelegramRoundTripEncryptedAndDelete(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+
+	empty, err := st.LoadTelegram(ctx)
+	if err != nil || empty.ChatID != "" || empty.BotToken != "" {
+		t.Fatalf("empty = %+v %v", empty, err)
+	}
+
+	want := TelegramConfig{
+		ChatID:   "123456789",
+		BotToken: "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ012345678",
+	}
+	if err := st.SaveTelegram(ctx, want); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := st.Meta(ctx, metaTelegramBotToken)
+	if err != nil || raw == "" || raw == want.BotToken {
+		t.Fatalf("bot token stored unencrypted: %q %v", raw, err)
+	}
+	loaded, err := st.LoadTelegram(ctx)
+	if err != nil || loaded != want {
+		t.Fatalf("loaded = %+v %v", loaded, err)
+	}
+
+	if err := st.DeleteTelegram(ctx); err != nil {
+		t.Fatal(err)
+	}
+	after, err := st.LoadTelegram(ctx)
+	if err != nil || after.ChatID != "" || after.BotToken != "" {
+		t.Fatalf("after delete = %+v %v", after, err)
+	}
+}

@@ -1,5 +1,6 @@
 import {
   ArrowUpCircleIcon,
+  BellIcon,
   KeyRoundIcon,
   LogOutIcon,
   ServerIcon,
@@ -24,12 +25,13 @@ import { AccountPanel } from "./account-panel"
 import { GatewayPanel } from "./gateway-panel"
 import { KeysPanel } from "./keys-panel"
 import { SecurityPanel } from "./security-panel"
+import { TelegramPanel } from "./telegram-panel"
 import { UpdatePanel } from "./update-panel"
 
-type TabId = "account" | "keys" | "gateway" | "update" | "admin"
+type TabId = "account" | "keys" | "gateway" | "telegram" | "update" | "admin"
 
 const tabKey = "codex-gateway-tab"
-const tabIds: TabId[] = ["account", "keys", "gateway", "update", "admin"]
+const tabIds: TabId[] = ["account", "keys", "gateway", "telegram", "update", "admin"]
 
 function readTab(): TabId {
   try {
@@ -81,6 +83,7 @@ export function DashboardScreen({ data, error, refresh }: DashboardScreenProps) 
     { id: "account", label: "Codex 계정", icon: UserRoundIcon, mark: accountAlert && <Dot tone="danger" label="확인 필요" /> },
     { id: "keys", label: "API 키", icon: KeyRoundIcon, mark: <Count value={activeKeys} /> },
     { id: "gateway", label: "게이트웨이", icon: ServerIcon, mark: !data.gateway.running && <Dot tone="danger" label="멈춤" /> },
+    { id: "telegram", label: "알림", icon: BellIcon, mark: data.telegram.configured && <Dot tone="accent" label="알림 켜짐" /> },
     { id: "update", label: "업데이트", icon: ArrowUpCircleIcon, mark: data.update.available && <Dot tone="accent" label="새 버전 있음" /> },
     { id: "admin", label: "관리자", icon: ShieldIcon },
   ]
@@ -89,7 +92,7 @@ export function DashboardScreen({ data, error, refresh }: DashboardScreenProps) 
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-8 md:py-10">
       <header className="flex items-start justify-between gap-4">
         <div className="flex flex-col gap-2">
-          <h1 className="font-heading text-2xl font-semibold tracking-tight">Codex Gateway</h1>
+          <h1 className="font-heading text-2xl font-semibold">Codex Gateway</h1>
           <div className="flex flex-wrap gap-1.5">
             {!account ? (
               <Badge variant="outline">Codex 연결 안 됨</Badge>
@@ -100,12 +103,12 @@ export function DashboardScreen({ data, error, refresh }: DashboardScreenProps) 
             )}
             {data.gateway.running ? (
               <Badge variant="secondary">
-                실행 중 <span className="font-mono">{data.gateway.listen}</span>
+                실행 중 <span>{data.gateway.listen}</span>
               </Badge>
             ) : (
               <Badge variant="destructive">게이트웨이 멈춤</Badge>
             )}
-            <Badge variant="outline" className="font-mono">
+            <Badge variant="outline">
               {data.update.current}
             </Badge>
           </div>
@@ -159,6 +162,9 @@ export function DashboardScreen({ data, error, refresh }: DashboardScreenProps) 
           <Panel value="gateway">
             <GatewayPanel gateway={data.gateway} dataDir={data.data_dir} refresh={refresh} />
           </Panel>
+          <Panel value="telegram">
+            <TelegramPanel telegram={data.telegram} refresh={refresh} />
+          </Panel>
           <Panel value="update">
             <UpdatePanel state={data.update} codex={data.codex} refresh={refresh} />
           </Panel>
@@ -198,5 +204,5 @@ function Dot({ tone, label }: { tone: "danger" | "accent"; label: string }) {
 }
 
 function Count({ value }: { value: number }) {
-  return <span className="text-xs text-muted-foreground tabular-nums">{value}</span>
+  return <span className="text-xs text-muted-foreground">{value}</span>
 }

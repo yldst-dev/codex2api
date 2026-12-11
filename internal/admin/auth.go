@@ -54,6 +54,9 @@ func EnsureSetupToken(ctx context.Context, st *store.Store, dataDir string) (str
 	if err := os.WriteFile(path, []byte(token+"\n"), 0o600); err != nil {
 		return "", fmt.Errorf("write setup token: %w", err)
 	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		return "", fmt.Errorf("setup token permissions: %w", err)
+	}
 	if err := matchDirOwner(path, dataDir); err != nil {
 		return "", err
 	}
@@ -98,10 +101,12 @@ func setupTokenPath(dataDir string) string {
 }
 
 func readSetupToken(dataDir string) (string, error) {
-	raw, err := os.ReadFile(setupTokenPath(dataDir))
+	path := setupTokenPath(dataDir)
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return "", err
 	}
+	_ = os.Chmod(path, 0o600)
 	token := strings.TrimSpace(string(raw))
 	if len(token) != setupTokenLen*2 {
 		return "", fmt.Errorf("setup token file is malformed")
@@ -141,12 +146,15 @@ func hashPassword(pw string) (string, error) {
 }
 
 func checkPassword(stored, pw string) bool {
+	if len(pw) > maxPassword {
+		return false
+	}
 	parts := strings.Split(stored, "$")
 	if len(parts) != 4 || parts[0] != passwordAlgo {
 		return false
 	}
 	iter, err := strconv.Atoi(parts[1])
-	if err != nil || iter < 1 {
+	if err != nil || iter < 1 || iter > 5_000_000 {
 		return false
 	}
 	enc := base64.RawStdEncoding

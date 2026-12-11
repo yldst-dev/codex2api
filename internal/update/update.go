@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -136,7 +137,19 @@ func (c *Client) Latest(ctx context.Context) (Release, error) {
 	if raw.Draft || raw.Prerelease || !ValidTag(raw.TagName) {
 		return Release{}, fmt.Errorf("latest release has an unexpected tag %q", raw.TagName)
 	}
-	return Release{Tag: raw.TagName, URL: raw.HTMLURL, PublishedAt: raw.PublishedAt}, nil
+	return Release{Tag: raw.TagName, URL: safeReleaseURL(raw.HTMLURL, raw.TagName), PublishedAt: raw.PublishedAt}, nil
+}
+
+func safeReleaseURL(rawURL, tag string) string {
+	fallback := DefaultDownload + "/" + Repo + "/releases/tag/" + tag
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || !strings.EqualFold(u.Host, "github.com") {
+		return fallback
+	}
+	if !strings.HasPrefix(u.Path, "/"+Repo+"/") {
+		return fallback
+	}
+	return u.String()
 }
 
 func (c *Client) Install(ctx context.Context, tag, exe string) error {

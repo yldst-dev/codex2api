@@ -32,9 +32,9 @@ export function GatewayPanel({ gateway, dataDir, refresh }: GatewayPanelProps) {
       <CardContent className="flex flex-col gap-5">
         <Facts
           items={[
-            { term: "수신 주소", value: <span className="font-mono text-xs">{gateway.listen}</span> },
-            { term: "요청 주소", value: <span className="font-mono text-xs">{apiBaseURL(gateway.listen)}</span> },
-            { term: "데이터 폴더", value: <span className="font-mono text-xs">{dataDir}</span> },
+            { term: "수신 주소", value: <span className="text-xs">{gateway.listen}</span> },
+            { term: "요청 주소", value: <span className="text-xs">{apiBaseURL(gateway.listen)}</span> },
+            { term: "데이터 폴더", value: <span className="text-xs">{dataDir}</span> },
           ]}
         />
         {gateway.locked ? (
@@ -83,7 +83,6 @@ function ListenForm({
         <div className="flex flex-col gap-2 sm:flex-row">
           <Input
             id="listen"
-            className="font-mono"
             placeholder="127.0.0.1:8080"
             value={value}
             onChange={(e) => setValue(e.target.value)}

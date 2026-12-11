@@ -60,6 +60,10 @@ func (f *Flow) ServeCallback(ctx context.Context, ln net.Listener) (*Token, erro
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write([]byte("<!doctype html><html><body><p>Login complete. You can close this window.</p></body></html>"))
 		send(CallbackResult{Token: tok})

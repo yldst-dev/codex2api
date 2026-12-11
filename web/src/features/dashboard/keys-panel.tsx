@@ -62,7 +62,7 @@ export function KeysPanel({ keys, listen, hasAccount, refresh }: KeysPanelProps)
         <CardTitle>API 키</CardTitle>
         <CardDescription>
           클라이언트에는 OpenAI 토큰 대신 이 키를 줍니다. 요청 주소는{" "}
-          <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">{apiBaseURL(listen)}</code> 입니다.
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">{apiBaseURL(listen)}</code> 입니다.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
@@ -103,7 +103,7 @@ export function KeysPanel({ keys, listen, hasAccount, refresh }: KeysPanelProps)
                   <span>이 값은 지금 한 번만 보입니다. 바로 안전한 곳에 저장해 주세요.</span>
                   <code
                     ref={keyText}
-                    className="block rounded-md bg-muted px-3 py-2 font-mono text-xs break-all text-foreground select-all"
+                    className="block rounded-md bg-muted px-3 py-2 text-xs break-all text-foreground select-all"
                   >
                     {revealed.key}
                   </code>
@@ -121,14 +121,14 @@ export function KeysPanel({ keys, listen, hasAccount, refresh }: KeysPanelProps)
 
         <Tabs value={view} onValueChange={(v) => setView(v as "active" | "revoked")}>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <TabsList className="group-data-vertical/tabs:h-8 group-data-vertical/tabs:flex-row">
+            <TabsList className="group-data-vertical/tabs:min-h-10 group-data-vertical/tabs:flex-row">
               <TabsTrigger value="active" className={nestedTrigger}>
                 사용 중
-                <span className="text-xs text-muted-foreground tabular-nums">{active.length}</span>
+                <span className="text-xs text-muted-foreground">{active.length}</span>
               </TabsTrigger>
               <TabsTrigger value="revoked" className={nestedTrigger}>
                 폐기됨
-                <span className="text-xs text-muted-foreground tabular-nums">{revoked.length}</span>
+                <span className="text-xs text-muted-foreground">{revoked.length}</span>
               </TabsTrigger>
             </TabsList>
             {view === "revoked" && revoked.length > 0 && (
@@ -214,7 +214,7 @@ function ActiveKeys({
               transition={{ duration: 0.2 }}
             >
               <TableCell className="font-medium">{key.name}</TableCell>
-              <TableCell className="font-mono text-xs">{key.prefix}</TableCell>
+              <TableCell className="text-xs">{key.prefix}</TableCell>
               <TableCell>{formatDate(key.created_at)}</TableCell>
               <TableCell>{formatDate(key.last_used_at)}</TableCell>
               <TableCell className="text-right">
@@ -288,7 +288,7 @@ function RevokedKeys({ keys, busy, run, refresh }: ListProps) {
               <TableCell className="font-medium">
                 {key.name} <Badge variant="outline">폐기됨</Badge>
               </TableCell>
-              <TableCell className="font-mono text-xs">{key.prefix}</TableCell>
+              <TableCell className="text-xs">{key.prefix}</TableCell>
               <TableCell>{formatDate(key.revoked_at)}</TableCell>
               <TableCell>{formatDate(key.last_used_at)}</TableCell>
               <TableCell className="text-right">

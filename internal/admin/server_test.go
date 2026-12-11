@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"codex-gateway/internal/apikey"
@@ -284,6 +286,51 @@ func TestPasswordHash(t *testing.T) {
 	}
 	if !checkPassword(hashed, "correct horse") || checkPassword(hashed, "correct horsE") || checkPassword("garbage", "x") {
 		t.Fatal("password check")
+	}
+	if checkPassword(hashed, strings.Repeat("a", maxPassword+1)) {
+		t.Fatal("oversized password should fail")
+	}
+}
+
+func TestConcurrentLoginRateLimitAndSecurityHeaders(t *testing.T) {
+	h := newHarness(t)
+	h.setup("correct horse")
+
+	rec, _ := h.do(http.MethodGet, "/api/state", "", nil)
+	if rec.Header().Get("Cross-Origin-Resource-Policy") != "same-origin" {
+		t.Fatalf("CORP = %q", rec.Header().Get("Cross-Origin-Resource-Policy"))
+	}
+
+	var unauthorized, throttled atomic.Int32
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res, _ := h.do(http.MethodPost, "/api/login", "", map[string]string{"password": "wrong password"})
+			switch res.Code {
+			case http.StatusUnauthorized:
+				unauthorized.Add(1)
+			case http.StatusTooManyRequests:
+				throttled.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if unauthorized.Load() != maxFailures || throttled.Load() != 10 {
+		t.Fatalf("unauthorized = %d throttled = %d", unauthorized.Load(), throttled.Load())
+	}
+
+	for i := 0; i < maxSessions+10; i++ {
+		if _, err := h.srv.newSession("stamp"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.srv.mu.Lock()
+	count := len(h.srv.sessions)
+	h.srv.mu.Unlock()
+	if count > maxSessions {
+		t.Fatalf("sessions = %d, want <= %d", count, maxSessions)
 	}
 }
 

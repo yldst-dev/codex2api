@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -14,7 +15,15 @@ import (
 	"codex-gateway/internal/store"
 )
 
-const RefreshSkew = 3 * time.Minute
+const (
+	RefreshSkew               = 3 * time.Minute
+	AutoRefreshLead           = 10 * time.Minute
+	AutoRefreshInterval       = 12 * time.Hour
+	AutoRefreshCheckInterval  = time.Minute
+	AutoRefreshRetryInitial   = 30 * time.Second
+	AutoRefreshRetryMax       = 30 * time.Minute
+	AutoRefreshNotifyCooldown = 30 * time.Minute
+)
 
 const ReauthMessage = "OAuth session is no longer valid.\nRun:\n\ncodex-gateway auth login"
 
@@ -34,11 +43,23 @@ func (e *TemporaryError) Error() string {
 func (e *TemporaryError) Unwrap() error { return e.Err }
 
 type Manager struct {
+	Log           *slog.Logger
+	OnAutoRefresh func(context.Context, AutoRefreshEvent)
+
 	store    *store.Store
 	client   *oauth.Client
 	lockPath string
 	mu       sync.Mutex
 	unsaved  *store.OAuthAccount
+	wakeup   chan struct{}
+
+	autoLead           time.Duration
+	autoInterval       time.Duration
+	autoCheck          time.Duration
+	autoRetryInitial   time.Duration
+	autoRetryMax       time.Duration
+	autoNotifyCooldown time.Duration
+	clock              func() time.Time
 }
 
 func NewManager(st *store.Store, client *oauth.Client) *Manager {
@@ -49,6 +70,7 @@ func NewManager(st *store.Store, client *oauth.Client) *Manager {
 		store:    st,
 		client:   client,
 		lockPath: filepath.Join(filepath.Dir(st.Path()), "refresh.lock"),
+		wakeup:   make(chan struct{}, 1),
 	}
 }
 
@@ -60,26 +82,40 @@ func (m *Manager) SaveLogin(ctx context.Context, tok *oauth.Token) (*store.OAuth
 	if tok == nil || tok.AccessToken == "" || tok.RefreshToken == "" {
 		return nil, fmt.Errorf("oauth response did not include a refresh token")
 	}
-	existing, err := m.store.LoadOAuth(ctx)
+	m.mu.Lock()
+	saved, err := withFileLock(m.lockPath, func() (*store.OAuthAccount, error) {
+		existing, err := m.store.LoadOAuth(ctx)
+		if err != nil {
+			return nil, err
+		}
+		acc := accountFromToken(tok, existing)
+		acc.Status = store.OAuthActive
+		if err := m.store.SaveOAuth(ctx, acc); err != nil {
+			return nil, err
+		}
+		m.unsaved = nil
+		return m.store.LoadOAuth(ctx)
+	})
+	m.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
-	acc := accountFromToken(tok, existing)
-	acc.Status = store.OAuthActive
-	if err := m.store.SaveOAuth(ctx, acc); err != nil {
-		return nil, err
-	}
-	m.mu.Lock()
-	m.unsaved = nil
-	m.mu.Unlock()
-	return m.store.LoadOAuth(ctx)
+	m.notify()
+	return saved, nil
 }
 
 func (m *Manager) Logout(ctx context.Context) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.unsaved = nil
-	return m.store.DeleteOAuth(ctx)
+	_, err := withFileLock(m.lockPath, func() (*store.OAuthAccount, error) {
+		m.unsaved = nil
+		return nil, m.store.DeleteOAuth(ctx)
+	})
+	m.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	m.notify()
+	return nil
 }
 
 func (m *Manager) AccessToken(ctx context.Context) (string, *store.OAuthAccount, error) {
@@ -93,18 +129,28 @@ func (m *Manager) AccessToken(ctx context.Context) (string, *store.OAuthAccount,
 	if acc.Status == store.OAuthReauth {
 		return "", acc, ErrReauth
 	}
-	if time.Until(acc.ExpiresAt) > RefreshSkew {
+	if acc.ExpiresAt.Sub(m.now()) > RefreshSkew {
 		return acc.AccessToken, acc, nil
 	}
-	acc, err = m.refresh(ctx, false)
+	acc, refreshed, err := m.refresh(ctx, refreshOptions{keepValidOnErr: true})
 	if err != nil {
 		return "", nil, err
+	}
+	if refreshed {
+		m.notify()
 	}
 	return acc.AccessToken, acc, nil
 }
 
 func (m *Manager) ForceRefresh(ctx context.Context) (*store.OAuthAccount, error) {
-	return m.refresh(ctx, true)
+	acc, refreshed, err := m.refresh(ctx, refreshOptions{force: true, keepValidOnErr: true})
+	if err != nil {
+		return nil, err
+	}
+	if refreshed {
+		m.notify()
+	}
+	return acc, nil
 }
 
 func (m *Manager) current(ctx context.Context) (*store.OAuthAccount, error) {
@@ -114,7 +160,9 @@ func (m *Manager) current(ctx context.Context) (*store.OAuthAccount, error) {
 	if unsaved != nil {
 		if err := m.store.SaveOAuth(ctx, *unsaved); err == nil {
 			m.mu.Lock()
-			m.unsaved = nil
+			if m.unsaved == unsaved {
+				m.unsaved = nil
+			}
 			m.mu.Unlock()
 		}
 		return cloneAccount(unsaved), nil
@@ -122,15 +170,23 @@ func (m *Manager) current(ctx context.Context) (*store.OAuthAccount, error) {
 	return m.store.LoadOAuth(ctx)
 }
 
-func (m *Manager) refresh(ctx context.Context, force bool) (*store.OAuthAccount, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.refreshLocked(ctx, force)
+type refreshOptions struct {
+	force          bool
+	due            func(*store.OAuthAccount, time.Time) bool
+	keepValidOnErr bool
+	ignoreMissing  bool
 }
 
-func (m *Manager) refreshLocked(ctx context.Context, force bool) (*store.OAuthAccount, error) {
+func (m *Manager) refresh(ctx context.Context, opts refreshOptions) (*store.OAuthAccount, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.refreshLocked(ctx, opts)
+}
+
+func (m *Manager) refreshLocked(ctx context.Context, opts refreshOptions) (*store.OAuthAccount, bool, error) {
 	ctx = context.WithoutCancel(ctx)
-	return withFileLock(m.lockPath, func() (*store.OAuthAccount, error) {
+	var refreshed bool
+	acc, err := withFileLock(m.lockPath, func() (*store.OAuthAccount, error) {
 		var acc *store.OAuthAccount
 		var err error
 		if m.unsaved != nil {
@@ -145,13 +201,26 @@ func (m *Manager) refreshLocked(ctx context.Context, force bool) (*store.OAuthAc
 			}
 		}
 		if acc == nil || acc.RefreshToken == "" {
+			if opts.ignoreMissing {
+				return nil, nil
+			}
 			return nil, ErrReauth
 		}
-		if acc.Status == store.OAuthReauth && !force {
+		if acc.Status == store.OAuthReauth && !opts.force {
+			if opts.ignoreMissing {
+				return acc, nil
+			}
 			return nil, ErrReauth
 		}
-		if !force && time.Until(acc.ExpiresAt) > RefreshSkew {
-			return acc, nil
+		now := m.now()
+		if !opts.force {
+			if opts.due != nil {
+				if !opts.due(acc, now) {
+					return acc, nil
+				}
+			} else if acc.ExpiresAt.Sub(now) > RefreshSkew {
+				return acc, nil
+			}
 		}
 		refreshCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -163,7 +232,7 @@ func (m *Manager) refreshLocked(ctx context.Context, force bool) (*store.OAuthAc
 				m.unsaved = nil
 				return nil, ErrReauth
 			}
-			if time.Until(acc.ExpiresAt) > 0 && acc.Status != store.OAuthReauth {
+			if opts.keepValidOnErr && acc.ExpiresAt.Sub(m.now()) > 0 && acc.Status != store.OAuthReauth {
 				return acc, nil
 			}
 			return nil, &TemporaryError{Err: err}
@@ -173,6 +242,8 @@ func (m *Manager) refreshLocked(ctx context.Context, force bool) (*store.OAuthAc
 		}
 		next := accountFromToken(tok, acc)
 		next.Status = store.OAuthActive
+		next.UpdatedAt = m.now()
+		refreshed = true
 		if err := m.store.SaveOAuth(ctx, next); err != nil {
 			m.unsaved = cloneAccount(&next)
 			for i := 0; i < 2; i++ {
@@ -192,6 +263,37 @@ func (m *Manager) refreshLocked(ctx context.Context, force bool) (*store.OAuthAc
 		}
 		return saved, nil
 	})
+	return acc, refreshed, err
+}
+
+func (m *Manager) notify() {
+	if m.wakeup == nil {
+		return
+	}
+	select {
+	case m.wakeup <- struct{}{}:
+	default:
+	}
+}
+
+func (m *Manager) hasUnsaved() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.unsaved != nil
+}
+
+func (m *Manager) now() time.Time {
+	if m.clock != nil {
+		return m.clock()
+	}
+	return time.Now()
+}
+
+func (m *Manager) logger() *slog.Logger {
+	if m.Log != nil {
+		return m.Log
+	}
+	return slog.Default()
 }
 
 func accountFromToken(tok *oauth.Token, prev *store.OAuthAccount) store.OAuthAccount {

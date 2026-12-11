@@ -43,7 +43,7 @@ export function AccountPanel({ account, login, refresh }: AccountPanelProps) {
     <Card>
       <CardHeader>
         <CardTitle>Codex 계정</CardTitle>
-        <CardDescription>게이트웨이는 이 계정으로 Codex에 요청을 보냅니다. 토큰은 서버 안에 암호화되어 저장됩니다.</CardDescription>
+        <CardDescription>게이트웨이는 이 계정으로 Codex에 요청을 보냅니다. 토큰은 만료 전과 12시간마다 자동 연장되며 서버 안에 암호화되어 저장됩니다.</CardDescription>
         {account && !login && (
           <CardAction>
             <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => void start()}>
@@ -74,7 +74,7 @@ export function AccountPanel({ account, login, refresh }: AccountPanelProps) {
               items={[
                 { term: "이메일", value: account.email || "없음" },
                 { term: "플랜", value: account.plan_type || "없음" },
-                { term: "계정 ID", value: <span className="font-mono text-xs">{account.account_id || "없음"}</span> },
+                { term: "계정 ID", value: <span className="text-xs">{account.account_id || "없음"}</span> },
                 { term: "토큰 만료", value: formatDate(account.expires_at) },
               ]}
             />
@@ -186,7 +186,7 @@ function LoginSteps({ login, refresh }: { login: PendingLogin; refresh: () => Pr
             <Loader2Icon className="mt-0.5 size-4 shrink-0 animate-spin" />
             <span>
               이 서버의 127.0.0.1:1455에서 로그인 완료를 기다리고 있습니다. 원격 서버라면 SSH 터널에
-              <code className="mx-1 rounded bg-muted px-1 py-0.5 font-mono text-xs">-L 1455:127.0.0.1:1455</code>
+              <code className="mx-1 rounded bg-muted px-1 py-0.5 text-xs">-L 1455:127.0.0.1:1455</code>
               를 함께 걸어 두세요.
             </span>
           </p>
@@ -203,7 +203,7 @@ function LoginSteps({ login, refresh }: { login: PendingLogin; refresh: () => Pr
           <FieldLabel htmlFor="callback-url">3. 자동으로 넘어오지 않으면 주소를 붙여 넣습니다</FieldLabel>
           <Textarea
             id="callback-url"
-            className="font-mono text-xs"
+            className="text-xs"
             placeholder="http://localhost:1455/auth/callback?code=...&state=..."
             value={callback}
             onChange={(e) => setCallback(e.target.value)}

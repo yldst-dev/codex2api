@@ -40,13 +40,13 @@ export function SecurityPanel({ adminListen, adminAllow, refresh }: SecurityPane
         <CardDescription>
           {adminAllow ? (
             <>
-              관리 화면은 <span className="font-mono text-xs">{adminListen}</span>에서 열리고{" "}
-              <span className="font-mono text-xs">{adminAllow}</span> 대역에서 접속할 수 있습니다. HTTPS가 아니라서 비밀번호가
+              관리 화면은 <span className="text-xs">{adminListen}</span>에서 열리고{" "}
+              <span className="text-xs">{adminAllow}</span> 대역에서 접속할 수 있습니다. HTTPS가 아니라서 비밀번호가
               암호화되지 않으니 믿을 수 있는 네트워크에서만 쓰세요.
             </>
           ) : (
             <>
-              관리 화면은 <span className="font-mono text-xs">{adminListen}</span>에서만 열립니다. 원격 서버라면 SSH 터널로 접속하세요.
+              관리 화면은 <span className="text-xs">{adminListen}</span>에서만 열립니다. 원격 서버라면 SSH 터널로 접속하세요.
             </>
           )}
         </CardDescription>

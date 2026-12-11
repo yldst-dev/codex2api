@@ -132,3 +132,22 @@ func TestLatestRejectsOddTags(t *testing.T) {
 		t.Fatal("accepted a non-semver tag")
 	}
 }
+
+func TestSafeReleaseURL(t *testing.T) {
+	wantFallback := "https://github.com/" + Repo + "/releases/tag/v0.5.0"
+	for _, bad := range []string{
+		"javascript:alert(1)",
+		"http://github.com/" + Repo + "/releases/tag/v0.5.0",
+		"https://evil.example/" + Repo + "/releases/tag/v0.5.0",
+		"https://github.com/other/repo/releases/tag/v0.5.0",
+		"",
+	} {
+		if got := safeReleaseURL(bad, "v0.5.0"); got != wantFallback {
+			t.Fatalf("safeReleaseURL(%q) = %q, want %q", bad, got, wantFallback)
+		}
+	}
+	valid := "https://github.com/" + Repo + "/releases/tag/v0.5.0"
+	if got := safeReleaseURL(valid, "v0.5.0"); got != valid {
+		t.Fatalf("safeReleaseURL(valid) = %q", got)
+	}
+}

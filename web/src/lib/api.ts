@@ -59,6 +59,12 @@ export type CodexClientState = {
   error?: string
 }
 
+export type TelegramState = {
+  configured: boolean
+  chat_id: string
+  has_bot_token: boolean
+}
+
 export type Dashboard = {
   authenticated: true
   account: Account | null
@@ -70,6 +76,7 @@ export type Dashboard = {
   data_dir: string
   update: UpdateState
   codex: CodexClientState
+  telegram: TelegramState
 }
 
 export type AdminState =
@@ -162,6 +169,12 @@ export const api = {
   purgeKeys: () => request<{ deleted: number }>("POST", "/api/keys/purge"),
   setListen: (listen: string) =>
     request<{ listen: string; running: boolean }>("POST", "/api/listen", { listen }),
+  saveTelegram: (chat_id: string, bot_token: string) =>
+    request<{ telegram: TelegramState }>("POST", "/api/telegram", { chat_id, bot_token }),
+  testTelegram: (chat_id: string, bot_token: string) =>
+    request<{ ok: boolean }>("POST", "/api/telegram/test", { chat_id, bot_token }),
+  deleteTelegram: () =>
+    request<{ telegram: TelegramState }>("POST", "/api/telegram/delete"),
 }
 
 export function errorMessage(err: unknown): string {

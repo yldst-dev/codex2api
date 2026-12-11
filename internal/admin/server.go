@@ -26,6 +26,7 @@ import (
 	"codex-gateway/internal/gateway"
 	"codex-gateway/internal/oauth"
 	"codex-gateway/internal/store"
+	"codex-gateway/internal/telegram"
 	"codex-gateway/internal/token"
 	"codex-gateway/internal/update"
 )
@@ -35,6 +36,7 @@ var distFS embed.FS
 
 const (
 	sessionTTL     = 12 * time.Hour
+	maxSessions    = 64
 	loginTTL       = 10 * time.Minute
 	failureWindow  = 5 * time.Minute
 	maxFailures    = 10
@@ -56,6 +58,7 @@ type Server struct {
 	Log          *slog.Logger
 	Version      string
 	Codex        *codexversion.Watcher
+	Telegram     *telegram.Client
 	Updates      *update.Client
 	UpdateMode   string
 	Executable   string
@@ -65,6 +68,7 @@ type Server struct {
 	sessions map[string]session
 	failures []time.Time
 	login    *pendingLogin
+	authMu   sync.Mutex
 	setupMu  sync.Mutex
 	listenMu sync.Mutex
 	updMu    sync.Mutex
@@ -135,6 +139,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/keys/{id}/delete", s.authed(s.deleteKey))
 	mux.HandleFunc("POST /api/keys/purge", s.authed(s.purgeKeys))
 	mux.HandleFunc("POST /api/listen", s.authed(s.setListen))
+	mux.HandleFunc("POST /api/telegram", s.authed(s.saveTelegram))
+	mux.HandleFunc("POST /api/telegram/test", s.authed(s.testTelegram))
+	mux.HandleFunc("POST /api/telegram/delete", s.authed(s.deleteTelegram))
 	mux.HandleFunc("POST /api/update/check", s.authed(s.updateCheck))
 	mux.HandleFunc("POST /api/update/apply", s.authed(s.updateApply))
 	mux.HandleFunc("POST /api/update/auto", s.authed(s.updateAuto))
@@ -163,6 +170,7 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		h.Set("Cache-Control", "no-store")
 		remote, err := netip.ParseAddrPort(r.RemoteAddr)
 		if err != nil || !s.Access.Allows(remote.Addr()) {
@@ -197,7 +205,7 @@ func sameOrigin(r *http.Request) bool {
 		return false
 	}
 	origin := r.Header.Get("Origin")
-	return origin == "" || origin == "http://"+r.Host
+	return origin == "" || strings.EqualFold(origin, "http://"+r.Host)
 }
 
 func (s *Server) authed(next http.HandlerFunc) http.HandlerFunc {
@@ -245,6 +253,20 @@ func (s *Server) newSession(stamp string) (string, error) {
 		if now.After(sess.expires) || sess.stamp != stamp {
 			delete(s.sessions, id)
 		}
+	}
+	for len(s.sessions) >= maxSessions {
+		var oldestID string
+		var oldestExp time.Time
+		for id, sess := range s.sessions {
+			if oldestID == "" || sess.expires.Before(oldestExp) {
+				oldestID = id
+				oldestExp = sess.expires
+			}
+		}
+		if oldestID == "" {
+			break
+		}
+		delete(s.sessions, oldestID)
 	}
 	s.sessions[sessionID(tok)] = session{stamp: stamp, expires: now.Add(sessionTTL)}
 	return tok, nil
@@ -315,6 +337,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		"data_dir":     s.DataDir,
 		"update":       s.updateJSON(ctx),
 		"codex":        s.codexJSON(),
+		"telegram":     s.telegramJSON(ctx),
 	})
 }
 
@@ -326,12 +349,14 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	if !s.allowAttempt() {
-		writeError(w, http.StatusTooManyRequests, "시도가 너무 많습니다. 5분 뒤에 다시 해 주세요.")
-		return
-	}
 	if err := validatePassword(body.Password); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+	if !s.allowAttempt() {
+		writeError(w, http.StatusTooManyRequests, "시도가 너무 많습니다. 5분 뒤에 다시 해 주세요.")
 		return
 	}
 	s.setupMu.Lock()
@@ -365,6 +390,8 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
 	if !s.allowAttempt() {
 		writeError(w, http.StatusTooManyRequests, "시도가 너무 많습니다. 5분 뒤에 다시 해 주세요.")
 		return
@@ -408,6 +435,12 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
+	if err := validatePassword(body.Next); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
 	if !s.allowAttempt() {
 		writeError(w, http.StatusTooManyRequests, "시도가 너무 많습니다. 5분 뒤에 다시 해 주세요.")
 		return
@@ -420,10 +453,6 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	if !checkPassword(stored, body.Current) {
 		s.recordFailure()
 		writeError(w, http.StatusUnauthorized, "현재 비밀번호가 맞지 않습니다.")
-		return
-	}
-	if err := validatePassword(body.Next); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	s.issuePassword(w, r, body.Next)

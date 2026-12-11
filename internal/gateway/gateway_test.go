@@ -38,6 +38,7 @@ func TestGatewayProxyAuthStreamAndErrors(t *testing.T) {
 			"ua":            r.Header.Get("User-Agent"),
 			"host":          r.Host,
 			"path":          r.URL.Path,
+			"query":         r.URL.RawQuery,
 			"features":      r.Header.Get("x-codex-beta-features"),
 		}
 		sawBody = append([]byte(nil), body...)
@@ -110,6 +111,9 @@ func TestGatewayProxyAuthStreamAndErrors(t *testing.T) {
 	if resp := post(t, server.URL+"/v1/responses?api_key="+created.Key, "Bearer "+created.Key, `{"model":"m","input":"hi"}`); resp.status != 400 {
 		t.Fatalf("query key = %d %s", resp.status, resp.body)
 	}
+	if resp := post(t, server.URL+"/v1/responses", "Bearer "+strings.Repeat("a", 300), `{"model":"m","input":"hi"}`); resp.status != 401 {
+		t.Fatalf("oversized bearer = %d", resp.status)
+	}
 
 	resp := postHeader(t, server.URL+"/v1/responses", "Bearer "+created.Key, `{"model":"m","input":"hi","instructions":"keep me"}`, map[string]string{"session_id": "sess-1"})
 	if resp.status != 200 || !strings.Contains(resp.body, `"ok":true`) {
@@ -175,9 +179,17 @@ func TestGatewayProxyAuthStreamAndErrors(t *testing.T) {
 	mu.Unlock()
 
 	models := get(t, server.URL+"/v1/models?client_version=0.146.0", "Bearer "+created.Key)
-	if models.status != 200 || !strings.Contains(models.body, `"id":"from-upstream"`) || !strings.Contains(models.body, `"object":"list"`) {
-		t.Fatalf("models = %d %s", models.status, models.body)
+	if models.status != 200 || !strings.Contains(models.body, `"id":"from-upstream"`) || !strings.Contains(models.body, `"object":"list"`) || models.header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("models = %d %s %v", models.status, models.body, models.header)
 	}
+	if badVer := get(t, server.URL+"/v1/models?client_version=../../evil", "Bearer "+created.Key); badVer.status != 200 {
+		t.Fatalf("bad version models = %d", badVer.status)
+	}
+	mu.Lock()
+	if saw["version"] != oauth.ClientVersion() || saw["query"] != "client_version="+oauth.ClientVersion() {
+		t.Fatalf("bad client_version was not sanitized: header=%s query=%s", saw["version"], saw["query"])
+	}
+	mu.Unlock()
 	rawModels := get(t, server.URL+"/models", "Bearer "+created.Key)
 	if !strings.Contains(rawModels.body, `"slug":"from-upstream"`) {
 		t.Fatalf("raw models = %s", rawModels.body)
