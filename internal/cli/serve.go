@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -34,32 +35,47 @@ func (a *app) serve() error {
 	}()
 	codex := &codexversion.Watcher{Store: a.store}
 	go codex.Run(ctx)
+	updClient := update.NewClient()
 	tgClient := telegram.NewClient("")
 	tgNotifier := &telegram.Notifier{Store: a.store, Client: tgClient}
 	a.tokens.OnAutoRefresh = tgNotifier.NotifyAutoRefresh
-	refreshCtx, stopRefresh := context.WithCancel(ctx)
-	refreshDone := make(chan struct{})
-	refreshStarted := false
-	startRefresh := func() {
-		refreshStarted = true
+	tgBot := &telegram.Bot{
+		Store:       a.store,
+		Client:      tgClient,
+		Tokens:      a.tokens,
+		Keys:        a.keys,
+		Updates:     updClient,
+		GatewayAddr: runner.Addr,
+		Version:     buildinfo.Version,
+	}
+	bgCtx, stopBg := context.WithCancel(ctx)
+	var bgWG sync.WaitGroup
+	bgStarted := false
+	startBackground := func() {
+		bgStarted = true
+		bgWG.Add(2)
 		go func() {
-			defer close(refreshDone)
-			a.tokens.RunAutoRefresh(refreshCtx)
+			defer bgWG.Done()
+			a.tokens.RunAutoRefresh(bgCtx)
+		}()
+		go func() {
+			defer bgWG.Done()
+			tgBot.Run(bgCtx)
 		}()
 	}
-	stopAndWaitRefresh := func() {
-		stopRefresh()
-		if refreshStarted {
-			<-refreshDone
+	stopAndWaitBackground := func() {
+		stopBg()
+		if bgStarted {
+			bgWG.Wait()
 		}
 	}
-	defer stopAndWaitRefresh()
+	defer stopAndWaitBackground()
 
 	if a.cfg.AdminListen == "" {
 		if err := runner.Start(a.cfg.Listen); err != nil {
 			return err
 		}
-		startRefresh()
+		startBackground()
 		fmt.Fprintf(a.err, "Listening on %s\nAdmin page is off.\n", a.cfg.Listen)
 		<-ctx.Done()
 		return nil
@@ -98,22 +114,23 @@ func (a *app) serve() error {
 	defer cancelAdmin()
 	restart := make(chan struct{}, 1)
 	srv := &admin.Server{
-		Store:        a.store,
-		Tokens:       a.tokens,
-		Keys:         a.keys,
-		Gateway:      runner,
-		OAuth:        oauth.NewClient(""),
-		DataDir:      a.cfg.DataDir,
-		Listen:       a.cfg.Listen,
-		ListenLocked: a.cfg.ListenLocked,
-		AdminListen:  a.cfg.AdminListen,
-		Access:       access,
-		Version:      buildinfo.Version,
-		Codex:        codex,
-		Telegram:     tgClient,
-		Updates:      update.NewClient(),
-		UpdateMode:   mode,
-		Executable:   exe,
+		Store:            a.store,
+		Tokens:           a.tokens,
+		Keys:             a.keys,
+		Gateway:          runner,
+		OAuth:            oauth.NewClient(""),
+		DataDir:          a.cfg.DataDir,
+		Listen:           a.cfg.Listen,
+		ListenLocked:     a.cfg.ListenLocked,
+		AdminListen:      a.cfg.AdminListen,
+		Access:           access,
+		Version:          buildinfo.Version,
+		Codex:            codex,
+		Telegram:         tgClient,
+		OnTelegramChange: tgBot.NotifyConfigChanged,
+		Updates:          updClient,
+		UpdateMode:       mode,
+		Executable:       exe,
 		Restart: func() {
 			select {
 			case restart <- struct{}{}:
@@ -122,13 +139,13 @@ func (a *app) serve() error {
 			cancelAdmin()
 		},
 	}
-	startRefresh()
+	startBackground()
 	if err := srv.Serve(adminCtx, ln); err != nil {
 		return err
 	}
 	select {
 	case <-restart:
-		stopAndWaitRefresh()
+		stopAndWaitBackground()
 		return a.reexec(runner, exe)
 	default:
 		return nil

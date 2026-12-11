@@ -82,6 +82,9 @@ func (s *Server) saveTelegram(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
+	if s.OnTelegramChange != nil {
+		s.OnTelegramChange()
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"telegram": s.telegramJSON(r.Context())})
 }
 
@@ -117,6 +120,9 @@ func (s *Server) deleteTelegram(w http.ResponseWriter, r *http.Request) {
 	if err := s.Store.DeleteTelegram(r.Context()); err != nil {
 		s.internal(w, err)
 		return
+	}
+	if s.OnTelegramChange != nil {
+		s.OnTelegramChange()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"telegram": s.telegramJSON(r.Context())})
 }

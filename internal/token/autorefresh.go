@@ -203,6 +203,13 @@ func (m *Manager) isAutoRefreshDue(acc *store.OAuthAccount, now time.Time) bool 
 	return !m.nextRefreshAt(acc, now).After(now)
 }
 
+func (m *Manager) NextAutoRefresh(acc *store.OAuthAccount) time.Time {
+	if acc == nil || acc.Status != store.OAuthActive || acc.RefreshToken == "" {
+		return time.Time{}
+	}
+	return m.nextRefreshAt(acc, m.now())
+}
+
 func (m *Manager) nextRefreshAt(acc *store.OAuthAccount, now time.Time) time.Time {
 	if !now.Before(acc.ExpiresAt) {
 		return now

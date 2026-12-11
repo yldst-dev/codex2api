@@ -22,7 +22,7 @@ export function TelegramPanel({ telegram, refresh }: TelegramPanelProps) {
       <CardHeader>
         <CardTitle>텔레그램 알림</CardTitle>
         <CardDescription>
-          Codex 토큰이 자동 연장되거나 연장하지 못했을 때 텔레그램으로 알려 줍니다. 봇 토큰은 서버 안에 암호화되어 저장됩니다.
+          Codex 토큰 자동 연장과 실패 알림, 봇 명령어(/status, /refresh, /keys, /update, /help)를 자동으로 연동합니다. 봇 토큰은 서버 안에 암호화되어 저장됩니다.
         </CardDescription>
         <CardAction>
           <span className={telegram.configured ? "text-xs font-medium text-foreground" : "text-xs text-muted-foreground"}>

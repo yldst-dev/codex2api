@@ -45,24 +45,25 @@ const (
 )
 
 type Server struct {
-	Store        *store.Store
-	Tokens       *token.Manager
-	Keys         *apikey.Service
-	Gateway      *gateway.Runner
-	OAuth        *oauth.Client
-	DataDir      string
-	Listen       string
-	ListenLocked bool
-	AdminListen  string
-	Access       config.AdminAccess
-	Log          *slog.Logger
-	Version      string
-	Codex        *codexversion.Watcher
-	Telegram     *telegram.Client
-	Updates      *update.Client
-	UpdateMode   string
-	Executable   string
-	Restart      func()
+	Store            *store.Store
+	Tokens           *token.Manager
+	Keys             *apikey.Service
+	Gateway          *gateway.Runner
+	OAuth            *oauth.Client
+	DataDir          string
+	Listen           string
+	ListenLocked     bool
+	AdminListen      string
+	Access           config.AdminAccess
+	Log              *slog.Logger
+	Version          string
+	Codex            *codexversion.Watcher
+	Telegram         *telegram.Client
+	OnTelegramChange func()
+	Updates          *update.Client
+	UpdateMode       string
+	Executable       string
+	Restart          func()
 
 	mu       sync.Mutex
 	sessions map[string]session

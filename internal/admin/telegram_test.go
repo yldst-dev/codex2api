@@ -33,6 +33,8 @@ func TestTelegramSaveTestUpdateAndDelete(t *testing.T) {
 
 	h := newHarness(t)
 	h.srv.Telegram = telegram.NewClient(tgSrv.URL)
+	changes := 0
+	h.srv.OnTelegramChange = func() { changes++ }
 	tok := h.setup("password123")
 
 	rec, _ := h.do(http.MethodPost, "/api/telegram", "", map[string]string{"chat_id": "12345", "bot_token": botToken})
@@ -101,5 +103,8 @@ func TestTelegramSaveTestUpdateAndDelete(t *testing.T) {
 	tg = out["telegram"].(map[string]any)
 	if tg["configured"] != false || tg["chat_id"] != "" || tg["has_bot_token"] != false {
 		t.Fatalf("deleted state = %+v", tg)
+	}
+	if changes != 3 {
+		t.Fatalf("OnTelegramChange calls = %d, want 3", changes)
 	}
 }
