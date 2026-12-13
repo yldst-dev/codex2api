@@ -65,6 +65,26 @@ export type TelegramState = {
   has_bot_token: boolean
 }
 
+export type LiveModel = {
+  id: string
+  display_name?: string
+  description?: string
+  visibility?: string
+  context_window?: number
+  input_modalities?: string[]
+  reasoning_levels?: string[]
+  default_effort?: string
+  fast_supported: boolean
+}
+
+export type LiveModelsState = {
+  connected: boolean
+  client_version: string
+  fetched_at?: string
+  error?: string
+  models: LiveModel[]
+}
+
 export type Dashboard = {
   authenticated: true
   account: Account | null
@@ -175,6 +195,7 @@ export const api = {
     request<{ ok: boolean }>("POST", "/api/telegram/test", { chat_id, bot_token }),
   deleteTelegram: () =>
     request<{ telegram: TelegramState }>("POST", "/api/telegram/delete"),
+  models: () => request<LiveModelsState>("GET", "/api/models"),
 }
 
 export function errorMessage(err: unknown): string {

@@ -60,6 +60,8 @@ type Server struct {
 	Codex            *codexversion.Watcher
 	Telegram         *telegram.Client
 	OnTelegramChange func()
+	ModelsURL        string
+	ModelsClient     *http.Client
 	Updates          *update.Client
 	UpdateMode       string
 	Executable       string
@@ -139,6 +141,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/keys/{id}/revoke", s.authed(s.revokeKey))
 	mux.HandleFunc("POST /api/keys/{id}/delete", s.authed(s.deleteKey))
 	mux.HandleFunc("POST /api/keys/purge", s.authed(s.purgeKeys))
+	mux.HandleFunc("GET /api/models", s.authed(s.liveModels))
 	mux.HandleFunc("POST /api/listen", s.authed(s.setListen))
 	mux.HandleFunc("POST /api/telegram", s.authed(s.saveTelegram))
 	mux.HandleFunc("POST /api/telegram/test", s.authed(s.testTelegram))

@@ -1,6 +1,7 @@
 import {
   ArrowUpCircleIcon,
   BellIcon,
+  CpuIcon,
   KeyRoundIcon,
   LogOutIcon,
   ServerIcon,
@@ -24,14 +25,15 @@ import { cn } from "@/lib/utils"
 import { AccountPanel } from "./account-panel"
 import { GatewayPanel } from "./gateway-panel"
 import { KeysPanel } from "./keys-panel"
+import { ModelsPanel } from "./models-panel"
 import { SecurityPanel } from "./security-panel"
 import { TelegramPanel } from "./telegram-panel"
 import { UpdatePanel } from "./update-panel"
 
-type TabId = "account" | "keys" | "gateway" | "telegram" | "update" | "admin"
+type TabId = "account" | "keys" | "models" | "gateway" | "telegram" | "update" | "admin"
 
 const tabKey = "codex-gateway-tab"
-const tabIds: TabId[] = ["account", "keys", "gateway", "telegram", "update", "admin"]
+const tabIds: TabId[] = ["account", "keys", "models", "gateway", "telegram", "update", "admin"]
 
 function readTab(): TabId {
   try {
@@ -82,6 +84,7 @@ export function DashboardScreen({ data, error, refresh }: DashboardScreenProps) 
   const tabs: { id: TabId; label: string; icon: LucideIcon; mark?: ReactNode }[] = [
     { id: "account", label: "Codex 계정", icon: UserRoundIcon, mark: accountAlert && <Dot tone="danger" label="확인 필요" /> },
     { id: "keys", label: "API 키", icon: KeyRoundIcon, mark: <Count value={activeKeys} /> },
+    { id: "models", label: "모델", icon: CpuIcon },
     { id: "gateway", label: "게이트웨이", icon: ServerIcon, mark: !data.gateway.running && <Dot tone="danger" label="멈춤" /> },
     { id: "telegram", label: "알림", icon: BellIcon, mark: data.telegram.configured && <Dot tone="accent" label="알림 켜짐" /> },
     { id: "update", label: "업데이트", icon: ArrowUpCircleIcon, mark: data.update.available && <Dot tone="accent" label="새 버전 있음" /> },
@@ -158,6 +161,9 @@ export function DashboardScreen({ data, error, refresh }: DashboardScreenProps) 
           </Panel>
           <Panel value="keys">
             <KeysPanel keys={data.keys} listen={data.gateway.listen} hasAccount={account !== null} refresh={refresh} />
+          </Panel>
+          <Panel value="models">
+            <ModelsPanel account={account} />
           </Panel>
           <Panel value="gateway">
             <GatewayPanel gateway={data.gateway} dataDir={data.data_dir} refresh={refresh} />
