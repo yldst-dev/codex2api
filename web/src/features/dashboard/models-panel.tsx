@@ -216,20 +216,20 @@ export function ModelsPanel({ account }: ModelsPanelProps) {
                 <TableBody>
                   {visibleModels.map((model) => (
                     <TableRow key={model.id}>
-                      <TableCell>
+                      <TableCell className="whitespace-normal">
                         <div className="flex flex-col gap-0.5">
-                          <span className="font-medium text-foreground">{model.id}</span>
+                          <span className="font-medium break-all text-foreground">{model.id}</span>
                           {model.description && (
-                            <span className="max-w-xs truncate text-xs text-muted-foreground">
+                            <span className="text-xs text-muted-foreground">
                               {model.description}
                             </span>
                           )}
                         </div>
                       </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">
+                      <TableCell className="whitespace-normal text-xs text-muted-foreground">
                         {formatModalities(model.input_modalities)}
                       </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">
+                      <TableCell className="whitespace-normal text-xs text-muted-foreground">
                         {formatReasoning(model)}
                       </TableCell>
                       <TableCell className="text-right text-xs text-muted-foreground">
@@ -273,14 +273,14 @@ export function ModelsPanel({ account }: ModelsPanelProps) {
             <TableBody>
               {voiceRows.map((row) => (
                 <TableRow key={row.endpoint}>
-                  <TableCell>
+                  <TableCell className="whitespace-normal">
                     <div className="flex flex-col gap-0.5">
                       <span className="font-medium text-foreground">{row.name}</span>
                       <span className="text-xs text-muted-foreground">{row.note}</span>
                     </div>
                   </TableCell>
-                  <TableCell className="text-xs text-foreground">{row.model}</TableCell>
-                  <TableCell className="text-xs text-muted-foreground">{row.endpoint}</TableCell>
+                  <TableCell className="whitespace-normal break-all text-xs text-foreground">{row.model}</TableCell>
+                  <TableCell className="whitespace-normal break-all text-xs text-muted-foreground">{row.endpoint}</TableCell>
                   <TableCell className="text-right">
                     <CopyButton value={row.model} label="복사" />
                   </TableCell>

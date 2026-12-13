@@ -144,18 +144,17 @@ func (s *Server) fetchLiveModels(ctx context.Context, access, accountID, version
 func parseLiveModels(body []byte) ([]liveModelItem, error) {
 	var manifest struct {
 		Models []struct {
-			Slug                     string   `json:"slug"`
-			ID                       string   `json:"id"`
-			DisplayName              string   `json:"display_name"`
-			Description              string   `json:"description"`
-			Visibility               string   `json:"visibility"`
-			ContextWindow            int      `json:"context_window"`
-			InputModalities          []string `json:"input_modalities"`
-			DefaultReasoningLevel    string   `json:"default_reasoning_level"`
-			SupportedReasoningLevels []struct {
-				Effort string `json:"effort"`
-			} `json:"supported_reasoning_levels"`
-			ServiceTiers []string `json:"service_tiers"`
+			Slug                     string            `json:"slug"`
+			ID                       string            `json:"id"`
+			DisplayName              string            `json:"display_name"`
+			Description              string            `json:"description"`
+			Visibility               string            `json:"visibility"`
+			ContextWindow            int               `json:"context_window"`
+			InputModalities          []json.RawMessage `json:"input_modalities"`
+			DefaultReasoningLevel    string            `json:"default_reasoning_level"`
+			SupportedReasoningLevels []json.RawMessage `json:"supported_reasoning_levels"`
+			ServiceTiers             []json.RawMessage `json:"service_tiers"`
+			AdditionalSpeedTiers     []json.RawMessage `json:"additional_speed_tiers"`
 		} `json:"models"`
 	}
 	if err := json.Unmarshal(body, &manifest); err != nil {
@@ -170,30 +169,83 @@ func parseLiveModels(body []byte) ([]liveModelItem, error) {
 		if id == "" {
 			continue
 		}
-		efforts := make([]string, 0, len(raw.SupportedReasoningLevels))
-		for _, lv := range raw.SupportedReasoningLevels {
-			if e := strings.TrimSpace(lv.Effort); e != "" {
-				efforts = append(efforts, e)
-			}
-		}
-		fast := false
-		for _, tier := range raw.ServiceTiers {
-			if strings.EqualFold(strings.TrimSpace(tier), "priority") {
-				fast = true
-				break
-			}
-		}
+		modalities := parseStringList(raw.InputModalities)
+		efforts := parseReasoningEfforts(raw.SupportedReasoningLevels)
+		fast := supportsFastTier(raw.ServiceTiers, raw.AdditionalSpeedTiers)
 		out = append(out, liveModelItem{
 			ID:              id,
 			DisplayName:     strings.TrimSpace(raw.DisplayName),
 			Description:     strings.TrimSpace(raw.Description),
 			Visibility:      strings.TrimSpace(raw.Visibility),
 			ContextWindow:   raw.ContextWindow,
-			InputModalities: raw.InputModalities,
+			InputModalities: modalities,
 			ReasoningLevels: efforts,
 			DefaultEffort:   strings.TrimSpace(raw.DefaultReasoningLevel),
 			FastSupported:   fast,
 		})
 	}
 	return out, nil
+}
+
+func parseStringList(items []json.RawMessage) []string {
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		var s string
+		if json.Unmarshal(item, &s) == nil {
+			if s = strings.TrimSpace(s); s != "" {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
+func parseReasoningEfforts(items []json.RawMessage) []string {
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		var s string
+		if json.Unmarshal(item, &s) == nil {
+			if s = strings.TrimSpace(s); s != "" {
+				out = append(out, s)
+			}
+			continue
+		}
+		var obj struct {
+			Effort string `json:"effort"`
+		}
+		if json.Unmarshal(item, &obj) == nil {
+			if e := strings.TrimSpace(obj.Effort); e != "" {
+				out = append(out, e)
+			}
+		}
+	}
+	return out
+}
+
+func supportsFastTier(serviceTiers, speedTiers []json.RawMessage) bool {
+	for _, item := range serviceTiers {
+		var s string
+		if json.Unmarshal(item, &s) == nil {
+			if strings.EqualFold(strings.TrimSpace(s), "priority") || strings.EqualFold(strings.TrimSpace(s), "fast") {
+				return true
+			}
+			continue
+		}
+		var obj struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(item, &obj) == nil {
+			if strings.EqualFold(strings.TrimSpace(obj.ID), "priority") || strings.EqualFold(strings.TrimSpace(obj.Name), "fast") {
+				return true
+			}
+		}
+	}
+	for _, item := range speedTiers {
+		var s string
+		if json.Unmarshal(item, &s) == nil && strings.EqualFold(strings.TrimSpace(s), "fast") {
+			return true
+		}
+	}
+	return false
 }

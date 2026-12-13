@@ -16,8 +16,8 @@ func TestAdminLiveModels(t *testing.T) {
 	var sawAuth, sawAccount, sawHost, sawQuery string
 	upstreamStatus := http.StatusOK
 	upstreamBody := `{"models":[
-		{"slug":"gpt-6.3-astra","display_name":"GPT 6.3 Astra","description":"최신 모델","visibility":"list","context_window":272000,"input_modalities":["text","image"],"default_reasoning_level":"medium","supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"}],"service_tiers":["default","priority"]},
-		{"slug":"gpt-hidden","visibility":"hide","input_modalities":["text"]}
+		{"slug":"gpt-6.3-astra","display_name":"GPT 6.3 Astra","description":"최신 모델","visibility":"list","context_window":272000,"input_modalities":["text","image"],"default_reasoning_level":"medium","supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"}],"additional_speed_tiers":["fast"],"service_tiers":[{"id":"priority","name":"Fast","description":"2x speed, increased usage"}]},
+		{"slug":"gpt-hidden","visibility":"hide","input_modalities":["text"],"service_tiers":["default"]}
 	]}`
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sawAuth = r.Header.Get("Authorization")
