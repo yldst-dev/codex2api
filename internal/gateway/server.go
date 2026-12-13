@@ -28,15 +28,21 @@ const (
 )
 
 type Gateway struct {
-	Tokens       *token.Manager
-	Keys         *apikey.Service
-	ResponsesURL string
-	ModelsURL    string
-	Client       *http.Client
-	Log          *slog.Logger
+	Tokens           *token.Manager
+	Keys             *apikey.Service
+	ResponsesURL     string
+	ModelsURL        string
+	TranscribeURL    string
+	RealtimeURL      string
+	LiveURL          string
+	RealtimeCallsURL string
+	Client           *http.Client
+	Log              *slog.Logger
 
-	clientOnce sync.Once
-	clientOwn  *http.Client
+	clientOnce      sync.Once
+	clientOwn       *http.Client
+	wsTransportOnce sync.Once
+	wsTransportOwn  *http.Transport
 }
 
 func (g *Gateway) Handler() http.Handler {
@@ -51,6 +57,24 @@ func (g *Gateway) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/responses/compact", g.responses)
 	mux.HandleFunc("POST /responses/compact", g.responses)
 	mux.HandleFunc("POST /backend-api/codex/responses/compact", g.responses)
+	mux.HandleFunc("POST /v1/audio/transcriptions", g.transcriptions)
+	mux.HandleFunc("POST /audio/transcriptions", g.transcriptions)
+	mux.HandleFunc("POST /backend-api/transcribe", g.transcriptions)
+	mux.HandleFunc("GET /v1/realtime", g.realtimeWS)
+	mux.HandleFunc("GET /realtime", g.realtimeWS)
+	mux.HandleFunc("GET /backend-api/codex/realtime", g.realtimeWS)
+	mux.HandleFunc("GET /v1/live", g.liveWS)
+	mux.HandleFunc("GET /live", g.liveWS)
+	mux.HandleFunc("GET /backend-api/codex/live", g.liveWS)
+	mux.HandleFunc("GET /v1/live/{call_id}", g.liveCallWS)
+	mux.HandleFunc("GET /live/{call_id}", g.liveCallWS)
+	mux.HandleFunc("GET /backend-api/codex/live/{call_id}", g.liveCallWS)
+	mux.HandleFunc("POST /v1/realtime/calls", g.realtimeCalls)
+	mux.HandleFunc("POST /realtime/calls", g.realtimeCalls)
+	mux.HandleFunc("POST /backend-api/codex/realtime/calls", g.realtimeCalls)
+	mux.HandleFunc("POST /v1/live", g.realtimeCalls)
+	mux.HandleFunc("POST /live", g.realtimeCalls)
+	mux.HandleFunc("POST /backend-api/codex/live", g.realtimeCalls)
 	return mux
 }
 

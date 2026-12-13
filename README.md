@@ -9,7 +9,7 @@ Ubuntu 서버에서 OpenAI Codex OAuth 로그인을 끝낸 뒤, 그 자격 증�
 - Codex OAuth 로그인
 - access token 자동 갱신
 - Gateway API Key 발급과 폐기
-- Codex Responses API 프록시
+- Codex Responses API, 음성 파일 텍스트 변환(STT), 실시간 음성(Realtime / Live) 프록시
 - 위 설정을 모두 하는 브라우저 관리 화면
 
 회원가입, 결제, 그룹, Redis, PostgreSQL은 없습니다. 저장소는 SQLite 하나입니다.
@@ -294,6 +294,24 @@ POST /backend-api/codex/responses
 POST /v1/responses/compact
 POST /responses/compact
 POST /backend-api/codex/responses/compact
+POST /v1/audio/transcriptions
+POST /audio/transcriptions
+POST /backend-api/transcribe
+GET  /v1/realtime
+GET  /realtime
+GET  /backend-api/codex/realtime
+GET  /v1/live
+GET  /live
+GET  /backend-api/codex/live
+GET  /v1/live/{call_id}
+GET  /live/{call_id}
+GET  /backend-api/codex/live/{call_id}
+POST /v1/realtime/calls
+POST /realtime/calls
+POST /backend-api/codex/realtime/calls
+POST /v1/live
+POST /live
+POST /backend-api/codex/live
 ```
 
 클라이언트 인증은 `Authorization: Bearer cg_...` 만 받습니다. 쿼리 문자열의 API Key는 거절합니다.
@@ -515,6 +533,37 @@ POST /backend-api/codex/responses
 ```
 
 `/compact`가 붙은 세 경로는 압축 요청용이며 `Accept`가 `application/json`입니다.
+
+### 음성 파일 텍스트 변환 (STT)
+
+OpenAI 호환 멀티파트 요청(`POST /v1/audio/transcriptions`, `/audio/transcriptions`, `/backend-api/transcribe`)을 ChatGPT 내부 음성 인식 엔드포인트(`https://chatgpt.com/backend-api/transcribe`)로 중계합니다.
+
+```bash
+curl http://127.0.0.1:8080/v1/audio/transcriptions \
+  -H "Authorization: Bearer $CODEX_GATEWAY_API_KEY" \
+  -F "file=@voice.wav" \
+  -F "model=gpt-4o-mini-transcribe" \
+  -F "language=ko"
+```
+
+- `file` 필드는 필수이며 최대 32MB까지 받습니다. 확장자나 MIME 타입이 빠졌으면 WAV, MP3, M4A, FLAC, OGG, WebM 기준으로 자동 보정합니다.
+- `language`는 업스트림에 함께 전달합니다. OpenAI SDK 호환용으로 들어오는 `model`, `prompt`, `temperature` 등은 오류 없이 무시하고 업스트림이 받는 필드만 정리해 보냅니다.
+- `response_format`은 `json`(기본값), `text`, `verbose_json`을 지원합니다. `/v1/audio/transcriptions`와 `/audio/transcriptions`에서 `text`를 지정하면 `text/plain` 본문으로 돌려줍니다. `/backend-api/transcribe`는 업스트림 응답을 그대로 돌려줍니다.
+- 이 경로는 공식 OpenAI Whisper API가 아니라 ChatGPT 내부 엔드포인트를 쓰므로 업스트림 정책이나 Cloudflare 차단에 영향을 받을 수 있습니다.
+
+### 실시간 음성 및 스트리밍 STT (Realtime / Live)
+
+실시간 양방향 음성 대화와 스트리밍 STT(`gpt-live-1.1-codex`, `gpt-realtime-1.5`, `gpt-4o-mini-transcribe` 등)를 위해 WebSocket과 WebRTC 통화 생성 경로를 함께 제공합니다.
+
+- WebSocket 업그레이드: `GET /v1/realtime`, `GET /v1/live`, `GET /v1/live/{call_id}` (단축 경로 및 `/backend-api/codex/...` 별칭 포함)
+  - 인증(`Authorization: Bearer cg_...`)을 업그레이드 전에 먼저 검사하고, 허용된 쿼리 파라미터(`model`, `intent`, `call_id`, `architecture`, `session_id`)와 헤더(`openai-alpha`, `OpenAI-Beta`, `x-session-id`, `voice-session-id`, `session-id`, `thread-id`, `x-codex-*`, `x-oai-attestation`)만 업스트림(`https://api.openai.com/v1/realtime`, `https://api.openai.com/v1/live`)으로 전달합니다.
+  - `Sec-WebSocket-Protocol`에 `openai-insecure-api-key.` 항목이 섞여 있어도 업스트림으로 넘기지 않습니다.
+- WebRTC 통화 생성: `POST /v1/realtime/calls`, `POST /v1/live` (단축 경로 및 `/backend-api/codex/...` 별칭 포함)
+  - `application/json`, `application/sdp`, OpenAI 표준 `multipart/form-data`(`sdp` + `session`) 본문을 모두 받습니다. `multipart/form-data`는 ChatGPT 백엔드 형식(`{"sdp": ..., "session": ...}`)으로 자동 변환해 `https://chatgpt.com/backend-api/codex/realtime/calls`에 전달하고, 성공 응답의 `Location` 헤더(`call_id` 포함)를 클라이언트에 그대로 돌려줍니다. `POST /v1/live` 또는 `architecture=avas` 요청에 `openai-alpha`가 비어 있으면 `quicksilver=v2`를 자동으로 채웁니다.
+- ChatGPT OAuth 실서버 확인 결과:
+  - 스트리밍 STT WebSocket: `GET /v1/realtime?intent=transcription` (`gpt-4o-mini-transcribe`) 동작
+  - 실시간 음성 대화 WebRTC + 사이드밴드: `POST /v1/live`(`gpt-live-1.1-codex`)로 WebRTC 통화 생성 후 `GET /v1/live/{call_id}` 사이드밴드 WebSocket 연결 동작
+  - 직접 `GET /v1/live?model=gpt-live-1.1-codex` 단독 연결은 업스트림에서 `Session access denied`를 반환할 수 있습니다.
 
 실패할 때 자주 보는 응답은 다음입니다.
 
