@@ -33,6 +33,7 @@ export type CreatedKey = {
 
 export type GatewayState = {
   listen: string
+  host?: string
   running: boolean
   locked: boolean
 }

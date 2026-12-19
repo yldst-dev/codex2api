@@ -23,13 +23,14 @@ const nestedTrigger = "group-data-vertical/tabs:w-auto group-data-vertical/tabs:
 type KeysPanelProps = {
   keys: ApiKey[]
   listen: string
+  gatewayHost?: string
   hasAccount: boolean
   refresh: () => Promise<void>
 }
 
 type Run = (name: string, fn: () => Promise<void>) => Promise<void>
 
-export function KeysPanel({ keys, listen, hasAccount, refresh }: KeysPanelProps) {
+export function KeysPanel({ keys, listen, gatewayHost, hasAccount, refresh }: KeysPanelProps) {
   const { busy, run } = useAction(refresh)
   const [name, setName] = useState("")
   const [revealed, setRevealed] = useState<CreatedKey | null>(null)
@@ -62,7 +63,7 @@ export function KeysPanel({ keys, listen, hasAccount, refresh }: KeysPanelProps)
         <CardTitle>API 키</CardTitle>
         <CardDescription>
           클라이언트에는 OpenAI 토큰 대신 이 키를 줍니다. 요청 주소는{" "}
-          <code className="rounded bg-muted px-1 py-0.5 text-xs">{apiBaseURL(listen)}</code> 입니다.
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">{apiBaseURL(listen, gatewayHost)}</code> 입니다.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">

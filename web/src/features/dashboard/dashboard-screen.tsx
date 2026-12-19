@@ -160,7 +160,13 @@ export function DashboardScreen({ data, error, refresh }: DashboardScreenProps) 
             <AccountPanel account={account} login={data.login} refresh={refresh} />
           </Panel>
           <Panel value="keys">
-            <KeysPanel keys={data.keys} listen={data.gateway.listen} hasAccount={account !== null} refresh={refresh} />
+            <KeysPanel
+              keys={data.keys}
+              listen={data.gateway.listen}
+              gatewayHost={data.gateway.host}
+              hasAccount={account !== null}
+              refresh={refresh}
+            />
           </Panel>
           <Panel value="models">
             <ModelsPanel account={account} />

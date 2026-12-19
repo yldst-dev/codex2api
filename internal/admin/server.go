@@ -62,6 +62,7 @@ type Server struct {
 	OnTelegramChange func()
 	ModelsURL        string
 	ModelsClient     *http.Client
+	DetectHostIP     func() string
 	Updates          *update.Client
 	UpdateMode       string
 	Executable       string
@@ -333,6 +334,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		"keys":          items,
 		"gateway": map[string]any{
 			"listen":  s.listen(),
+			"host":    s.gatewayHost(r),
 			"running": s.Gateway.Addr() != "",
 			"locked":  s.ListenLocked,
 		},
@@ -731,7 +733,7 @@ func (s *Server) setListen(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.Listen = addr
 	s.mu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{"listen": addr, "running": true})
+	writeJSON(w, http.StatusOK, map[string]any{"listen": addr, "host": s.gatewayHost(r), "running": true})
 }
 
 func (s *Server) listen() string {

@@ -2,6 +2,7 @@ import { LockIcon, TriangleAlertIcon } from "lucide-react"
 import { useState, type FormEvent } from "react"
 import { toast } from "sonner"
 
+import { CopyButton } from "@/components/copy-button"
 import { Facts } from "@/components/facts"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -9,9 +10,12 @@ import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { Separator } from "@/components/ui/separator"
 import { useAction } from "@/hooks/use-action"
 import { api, type GatewayState } from "@/lib/api"
 import { apiBaseURL, isLoopbackListen } from "@/lib/format"
+
+import { GatewayGuide } from "./gateway-guide"
 
 type GatewayPanelProps = {
   gateway: GatewayState
@@ -20,6 +24,8 @@ type GatewayPanelProps = {
 }
 
 export function GatewayPanel({ gateway, dataDir, refresh }: GatewayPanelProps) {
+  const baseURL = apiBaseURL(gateway.listen, gateway.host)
+
   return (
     <Card>
       <CardHeader>
@@ -33,7 +39,15 @@ export function GatewayPanel({ gateway, dataDir, refresh }: GatewayPanelProps) {
         <Facts
           items={[
             { term: "수신 주소", value: <span className="text-xs">{gateway.listen}</span> },
-            { term: "요청 주소", value: <span className="text-xs">{apiBaseURL(gateway.listen)}</span> },
+            {
+              term: "요청 주소",
+              value: (
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  <span className="text-xs">{baseURL}</span>
+                  <CopyButton value={baseURL} label="주소 복사" />
+                </span>
+              ),
+            },
             { term: "데이터 폴더", value: <span className="text-xs">{dataDir}</span> },
           ]}
         />
@@ -48,6 +62,8 @@ export function GatewayPanel({ gateway, dataDir, refresh }: GatewayPanelProps) {
         ) : (
           <ListenForm key={gateway.listen} current={gateway.listen} running={gateway.running} refresh={refresh} />
         )}
+        <Separator />
+        <GatewayGuide baseURL={baseURL} />
       </CardContent>
     </Card>
   )

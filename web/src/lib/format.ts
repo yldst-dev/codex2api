@@ -30,8 +30,19 @@ export function openedOverNetwork(): boolean {
   return !(host === "localhost" || host === "::1" || host.startsWith("127."))
 }
 
-export function apiBaseURL(listen: string): string {
+export function apiBaseURL(listen: string, detectedHost?: string): string {
   const { host, port } = splitHostPort(listen)
-  const shown = isWildcardHost(listen) ? "서버-주소" : host.includes(":") ? `[${host}]` : host
+  const resolved = isWildcardHost(listen) ? resolveWildcardHost(detectedHost) : host
+  const shown = resolved.includes(":") ? `[${resolved}]` : resolved
   return `http://${shown}:${port}/v1`
+}
+
+function resolveWildcardHost(detectedHost?: string): string {
+  if (openedOverNetwork()) {
+    const current = window.location.hostname.replace(/^\[|\]$/g, "").trim()
+    if (current !== "") return current
+  }
+  const candidate = (detectedHost ?? "").replace(/^\[|\]$/g, "").trim()
+  if (candidate !== "") return candidate
+  return "서버-주소"
 }
