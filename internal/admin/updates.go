@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"codex-gateway/internal/telegram"
 	"codex-gateway/internal/update"
 )
 
@@ -33,7 +35,10 @@ const (
 	statusError      = "error"
 )
 
-var errUpdateBusy = errors.New("업데이트가 이미 진행 중입니다.")
+var (
+	errUpdateBusy    = errors.New("업데이트가 이미 진행 중입니다.")
+	errAlreadyLatest = errors.New("이미 최신 버전입니다.")
+)
 
 type updateState struct {
 	latest      *update.Release
@@ -82,41 +87,97 @@ func (s *Server) checkUpdate(ctx context.Context, force bool) error {
 	return nil
 }
 
-func (s *Server) applyUpdate() error {
+func (s *Server) CanApplyUpdate() bool {
+	return s.canUpdate()
+}
+
+func (s *Server) ApplyUpdate(ctx context.Context, onDone func(target string, err error)) (telegram.UpdateApplyResult, error) {
+	current := strings.TrimSpace(s.Version)
+	if current == "" {
+		current = "dev"
+	}
+	if !s.updatesEnabled() {
+		return telegram.UpdateApplyResult{Current: current}, telegram.ErrUpdateDisabled
+	}
+	if !update.ValidTag(current) {
+		return telegram.UpdateApplyResult{Current: current}, telegram.ErrUpdateDevBuild
+	}
 	if !s.canUpdate() {
-		return errors.New("이 설치 방식에서는 웹에서 업데이트할 수 없습니다. 설치 스크립트를 다시 실행해 주세요.")
+		return telegram.UpdateApplyResult{Current: current}, telegram.ErrUpdateUnsupported
+	}
+	s.updMu.Lock()
+	s.refreshStaleLocked()
+	busy := s.upd.status == statusInstalling || s.upd.status == statusRestarting || s.upd.status == statusRequested
+	s.updMu.Unlock()
+	if busy {
+		return telegram.UpdateApplyResult{Current: current}, telegram.ErrUpdateBusy
+	}
+	if err := s.checkUpdate(ctx, true); err != nil {
+		return telegram.UpdateApplyResult{Current: current}, err
+	}
+	s.updMu.Lock()
+	noRelease := s.upd.latest == nil
+	s.updMu.Unlock()
+	if noRelease {
+		return telegram.UpdateApplyResult{Current: current}, update.ErrNoRelease
+	}
+	tag, err := s.startUpdate(onDone)
+	if err != nil {
+		if errors.Is(err, errUpdateBusy) {
+			return telegram.UpdateApplyResult{Current: current}, telegram.ErrUpdateBusy
+		}
+		if errors.Is(err, errAlreadyLatest) {
+			return telegram.UpdateApplyResult{Current: current}, telegram.ErrAlreadyLatest
+		}
+		return telegram.UpdateApplyResult{Current: current}, err
+	}
+	return telegram.UpdateApplyResult{
+		Current: current,
+		Target:  tag,
+		Mode:    s.UpdateMode,
+	}, nil
+}
+
+func (s *Server) applyUpdate() error {
+	_, err := s.startUpdate(nil)
+	return err
+}
+
+func (s *Server) startUpdate(onDone func(target string, err error)) (string, error) {
+	if !s.canUpdate() {
+		return "", errors.New("이 설치 방식에서는 웹에서 업데이트할 수 없습니다. 설치 스크립트를 다시 실행해 주세요.")
 	}
 	s.updMu.Lock()
 	s.refreshStaleLocked()
 	switch s.upd.status {
 	case statusInstalling, statusRestarting, statusRequested:
 		s.updMu.Unlock()
-		return errUpdateBusy
+		return "", errUpdateBusy
 	}
 	rel := s.upd.latest
 	if rel == nil || !update.Newer(rel.Tag, s.Version) {
 		s.updMu.Unlock()
-		return errors.New("이미 최신 버전입니다.")
+		return "", errAlreadyLatest
 	}
 	tag := rel.Tag
 	if s.UpdateMode == UpdateModeSystemd {
 		path := filepath.Join(s.DataDir, UpdateRequestFile)
 		if err := os.WriteFile(path, []byte(tag+"\n"), 0o600); err != nil {
 			s.updMu.Unlock()
-			return err
+			return "", err
 		}
 		s.upd.status, s.upd.err, s.upd.requestedAt = statusRequested, "", time.Now()
 		s.updMu.Unlock()
 		s.logger().Info("update requested", "from", s.Version, "to", tag)
-		return nil
+		return tag, nil
 	}
 	s.upd.status, s.upd.err = statusInstalling, ""
 	s.updMu.Unlock()
-	go s.installSelf(tag)
-	return nil
+	go s.installSelf(tag, onDone)
+	return tag, nil
 }
 
-func (s *Server) installSelf(tag string) {
+func (s *Server) installSelf(tag string, onDone func(target string, err error)) {
 	ctx, cancel := context.WithTimeout(context.Background(), installTimeout)
 	defer cancel()
 	s.logger().Info("installing update", "from", s.Version, "to", tag)
@@ -126,10 +187,16 @@ func (s *Server) installSelf(tag string) {
 		s.upd.status, s.upd.err = statusError, err.Error()
 		s.updMu.Unlock()
 		s.logger().Error("update failed", "err", err)
+		if onDone != nil {
+			onDone(tag, err)
+		}
 		return
 	}
 	s.upd.status = statusRestarting
 	s.updMu.Unlock()
+	if onDone != nil {
+		onDone(tag, nil)
+	}
 	if s.Restart != nil {
 		time.AfterFunc(time.Second, s.Restart)
 	}

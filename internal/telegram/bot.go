@@ -30,13 +30,32 @@ const (
 	maxListedKeys        = 30
 )
 
+var (
+	ErrUpdateDisabled    = errors.New("update disabled")
+	ErrUpdateDevBuild    = errors.New("development build")
+	ErrUpdateUnsupported = errors.New("update unsupported")
+	ErrUpdateBusy        = errors.New("update busy")
+	ErrAlreadyLatest     = errors.New("already latest")
+)
+
+type UpdateApplyResult struct {
+	Current string
+	Target  string
+	Mode    string
+}
+
+type UpdateApplier interface {
+	CanApplyUpdate() bool
+	ApplyUpdate(ctx context.Context, onDone func(target string, err error)) (UpdateApplyResult, error)
+}
+
 func DefaultCommands() []BotCommand {
 	return []BotCommand{
 		{Command: "status", Description: "게이트웨이와 Codex 토큰 상태 보기"},
 		{Command: "refresh", Description: "Codex 토큰 지금 바로 연장하기"},
 		{Command: "login", Description: "Codex 계정 로그인 또는 재로그인하기"},
 		{Command: "keys", Description: "발급된 API 키 목록 보기"},
-		{Command: "update", Description: "최신 버전 확인하기"},
+		{Command: "update", Description: "최신 버전 확인 및 업데이트 적용하기"},
 		{Command: "help", Description: "사용 가능한 명령어 보기"},
 	}
 }
@@ -48,6 +67,7 @@ type Bot struct {
 	OAuth       *oauth.Client
 	Keys        *apikey.Service
 	Updates     *update.Client
+	Updater     UpdateApplier
 	GatewayAddr func() string
 	Version     string
 	Log         *slog.Logger
@@ -249,7 +269,9 @@ func (b *Bot) execute(runCtx, cmdCtx context.Context, cfg store.TelegramConfig, 
 	case "keys":
 		return b.keysText(cmdCtx), false
 	case "update":
-		return b.updateText(cmdCtx), false
+		return b.updateCommandText(runCtx, cmdCtx, cfg, args), false
+	case "update_apply":
+		return b.updateApplyText(runCtx, cmdCtx, cfg), false
 	default:
 		return "[codex-gateway] 알 수 없는 명령어입니다. /help 로 사용 가능한 명령어를 확인해 주세요.", false
 	}
@@ -380,6 +402,17 @@ func (b *Bot) keysText(ctx context.Context) string {
 	return strings.Join(lines, "\n")
 }
 
+func (b *Bot) updateCommandText(runCtx, cmdCtx context.Context, cfg store.TelegramConfig, args string) string {
+	switch strings.ToLower(strings.TrimSpace(args)) {
+	case "", "check", "확인":
+		return b.updateText(cmdCtx)
+	case "apply", "now", "install", "적용", "실행":
+		return b.updateApplyText(runCtx, cmdCtx, cfg)
+	default:
+		return "[codex-gateway] 사용법: /update (버전 확인) 또는 /update apply (업데이트 적용)"
+	}
+}
+
 func (b *Bot) updateText(ctx context.Context) string {
 	if b.Updates == nil {
 		return "[codex-gateway] 업데이트 확인 기능이 비활성화되어 있습니다."
@@ -399,9 +432,56 @@ func (b *Bot) updateText(ctx context.Context) string {
 		return fmt.Sprintf("[codex-gateway] 버전 확인\n현재 버전: %s (개발 빌드)\n최신 버전: %s", current, rel.Tag)
 	}
 	if update.Newer(rel.Tag, current) {
+		if b.Updater != nil && b.Updater.CanApplyUpdate() {
+			return fmt.Sprintf("[codex-gateway] 새 버전이 있습니다\n현재 버전: %s\n최신 버전: %s\n바로 업데이트하려면 /update apply (또는 /update_apply)를 입력해 주세요.", current, rel.Tag)
+		}
 		return fmt.Sprintf("[codex-gateway] 새 버전이 있습니다\n현재 버전: %s\n최신 버전: %s\n관리 화면 업데이트 탭이나 codex-gateway update 로 업데이트할 수 있습니다.", current, rel.Tag)
 	}
 	return fmt.Sprintf("[codex-gateway] 최신 버전을 쓰고 있습니다\n현재 버전: %s", current)
+}
+
+func (b *Bot) updateApplyText(runCtx, cmdCtx context.Context, cfg store.TelegramConfig) string {
+	if b.Updater == nil {
+		return "[codex-gateway] 이 설치 환경에서는 봇에서 자동 업데이트할 수 없습니다. 관리 화면이나 codex-gateway update 를 이용해 주세요."
+	}
+	onDone := func(target string, err error) {
+		if err != nil {
+			b.sendAsync(runCtx, cfg, "update-apply", fmt.Sprintf("[codex-gateway] 업데이트 설치 실패\n대상 버전: %s\n원인: %s", target, sanitizeInline(err.Error(), 200)))
+			return
+		}
+		b.sendAsync(runCtx, cfg, "update-apply", fmt.Sprintf("[codex-gateway] 업데이트 설치 완료\n새 버전 %s 로 게이트웨이를 재시작합니다. 잠시 뒤 /status 로 확인해 주세요.", target))
+	}
+	res, err := b.Updater.ApplyUpdate(cmdCtx, onDone)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrUpdateDisabled):
+			return "[codex-gateway] 업데이트 기능이 비활성화되어 있습니다."
+		case errors.Is(err, ErrUpdateDevBuild):
+			ver := strings.TrimSpace(res.Current)
+			if ver == "" {
+				ver = "dev"
+			}
+			return fmt.Sprintf("[codex-gateway] 개발 빌드(%s)는 자동 업데이트할 수 없습니다.", ver)
+		case errors.Is(err, ErrUpdateUnsupported):
+			return "[codex-gateway] 이 설치 환경에서는 봇에서 자동 업데이트할 수 없습니다. 설치 스크립트나 codex-gateway update 를 이용해 주세요."
+		case errors.Is(err, ErrUpdateBusy):
+			return "[codex-gateway] 업데이트가 이미 진행 중입니다. 잠시 뒤 /status 로 버전을 확인해 주세요."
+		case errors.Is(err, ErrAlreadyLatest):
+			ver := strings.TrimSpace(res.Current)
+			if ver == "" {
+				ver = strings.TrimSpace(b.Version)
+			}
+			return fmt.Sprintf("[codex-gateway] 이미 최신 버전을 쓰고 있습니다\n현재 버전: %s", ver)
+		case errors.Is(err, update.ErrNoRelease):
+			return "[codex-gateway] 게시된 릴리스가 없습니다."
+		default:
+			return "[codex-gateway] 업데이트를 시작하지 못했습니다.\n원인: " + sanitizeInline(err.Error(), 200)
+		}
+	}
+	if res.Mode == "systemd" {
+		return fmt.Sprintf("[codex-gateway] 업데이트를 요청했습니다\n현재 버전: %s\n대상 버전: %s\n업데이트 도우미(systemd)가 설치 후 서비스를 자동으로 재시작합니다. 잠시 뒤 /status 로 버전을 확인해 주세요.", res.Current, res.Target)
+	}
+	return fmt.Sprintf("[codex-gateway] 업데이트를 시작합니다\n현재 버전: %s\n대상 버전: %s\n설치가 끝나면 게이트웨이가 자동으로 재시작됩니다.", res.Current, res.Target)
 }
 
 func (b *Bot) loginText(runCtx, cmdCtx context.Context, cfg store.TelegramConfig, args string) (string, bool) {

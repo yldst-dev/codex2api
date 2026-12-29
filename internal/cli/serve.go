@@ -73,14 +73,34 @@ func (a *app) serve() error {
 	}
 	defer stopAndWaitBackground()
 
+	exe, mode := a.updateMode()
+	restart := make(chan struct{}, 1)
 	if a.cfg.AdminListen == "" {
+		tgBot.Updater = &admin.Server{
+			DataDir:    a.cfg.DataDir,
+			Version:    buildinfo.Version,
+			Updates:    updClient,
+			UpdateMode: mode,
+			Executable: exe,
+			Restart: func() {
+				select {
+				case restart <- struct{}{}:
+				default:
+				}
+			},
+		}
 		if err := runner.Start(a.cfg.Listen); err != nil {
 			return err
 		}
 		startBackground()
 		fmt.Fprintf(a.err, "Listening on %s\nAdmin page is off.\n", a.cfg.Listen)
-		<-ctx.Done()
-		return nil
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-restart:
+			stopAndWaitBackground()
+			return a.reexec(runner, exe)
+		}
 	}
 
 	access, err := config.ParseAdminAllow(a.cfg.AdminAllow)
@@ -111,10 +131,8 @@ func (a *app) serve() error {
 	if token != "" {
 		a.printSetupHint(token)
 	}
-	exe, mode := a.updateMode()
 	adminCtx, cancelAdmin := context.WithCancel(ctx)
 	defer cancelAdmin()
-	restart := make(chan struct{}, 1)
 	srv := &admin.Server{
 		Store:            a.store,
 		Tokens:           a.tokens,
@@ -141,6 +159,7 @@ func (a *app) serve() error {
 			cancelAdmin()
 		},
 	}
+	tgBot.Updater = srv
 	startBackground()
 	if err := srv.Serve(adminCtx, ln); err != nil {
 		return err

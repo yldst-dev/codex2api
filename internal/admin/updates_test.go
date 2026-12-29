@@ -1,16 +1,20 @@
 package admin
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"codex-gateway/internal/telegram"
 	"codex-gateway/internal/update"
 )
 
@@ -143,5 +147,122 @@ func TestUpdateRefusedForDevAndUnsupportedInstalls(t *testing.T) {
 	h.srv.UpdateMode = ""
 	if rec, _ := h.do(http.MethodPost, "/api/update/apply", session, map[string]string{}); rec.Code != http.StatusBadRequest {
 		t.Fatalf("unsupported apply = %d", rec.Code)
+	}
+}
+
+func TestBotUpdateApplierThroughAdminServer(t *testing.T) {
+	var _ telegram.UpdateApplier = (*Server)(nil)
+
+	h := newHarness(t)
+	h.srv.Version = "v0.1.0"
+	h.srv.Updates = fakeReleases(t, "v0.2.0", []byte("new"))
+	h.srv.UpdateMode = UpdateModeSystemd
+
+	if !h.srv.CanApplyUpdate() {
+		t.Fatal("CanApplyUpdate = false, want true")
+	}
+	res, err := h.srv.ApplyUpdate(context.Background(), nil)
+	if err != nil || res.Current != "v0.1.0" || res.Target != "v0.2.0" || res.Mode != UpdateModeSystemd {
+		t.Fatalf("systemd ApplyUpdate = %+v %v", res, err)
+	}
+	req, err := os.ReadFile(filepath.Join(h.dir, UpdateRequestFile))
+	if err != nil || string(req) != "v0.2.0\n" {
+		t.Fatalf("request file = %q %v", req, err)
+	}
+	if _, err := h.srv.ApplyUpdate(context.Background(), nil); !errors.Is(err, telegram.ErrUpdateBusy) {
+		t.Fatalf("busy ApplyUpdate = %v, want ErrUpdateBusy", err)
+	}
+
+	hLatest := newHarness(t)
+	hLatest.srv.Version = "v0.2.0"
+	hLatest.srv.Updates = fakeReleases(t, "v0.2.0", []byte("same"))
+	hLatest.srv.UpdateMode = UpdateModeSystemd
+	if _, err := hLatest.srv.ApplyUpdate(context.Background(), nil); !errors.Is(err, telegram.ErrAlreadyLatest) {
+		t.Fatalf("already latest ApplyUpdate = %v, want ErrAlreadyLatest", err)
+	}
+
+	hSelf := newHarness(t)
+	hSelf.srv.Version = "v0.1.0"
+	hSelf.srv.Updates = fakeReleases(t, "v0.2.0", []byte("self-new-binary"))
+	hSelf.srv.UpdateMode = UpdateModeSelf
+	hSelf.srv.Executable = filepath.Join(t.TempDir(), "codex-gateway")
+	if err := os.WriteFile(hSelf.srv.Executable, []byte("old-binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var doneBeforeRestart atomic.Bool
+	var notified atomic.Bool
+	restarted := make(chan struct{})
+	hSelf.srv.Restart = func() {
+		doneBeforeRestart.Store(notified.Load())
+		close(restarted)
+	}
+	doneErr := make(chan error, 1)
+	res, err = hSelf.srv.ApplyUpdate(context.Background(), func(target string, err error) {
+		if target != "v0.2.0" {
+			t.Errorf("onDone target = %q", target)
+		}
+		notified.Store(true)
+		doneErr <- err
+	})
+	if err != nil || res.Mode != UpdateModeSelf || res.Target != "v0.2.0" {
+		t.Fatalf("self ApplyUpdate = %+v %v", res, err)
+	}
+	select {
+	case err := <-doneErr:
+		if err != nil {
+			t.Fatalf("onDone err = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("onDone was not called")
+	}
+	select {
+	case <-restarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("restart was not triggered")
+	}
+	if !doneBeforeRestart.Load() {
+		t.Fatal("restart ran before onDone completed")
+	}
+	if got, _ := os.ReadFile(hSelf.srv.Executable); string(got) != "self-new-binary" {
+		t.Fatalf("binary = %q", got)
+	}
+
+	hFail := newHarness(t)
+	hFail.srv.Version = "v0.1.0"
+	hFail.srv.Updates = fakeReleases(t, "v0.2.0", []byte("x"))
+	hFail.srv.UpdateMode = UpdateModeSelf
+	hFail.srv.Executable = filepath.Join(t.TempDir(), "missing-dir", "codex-gateway")
+	var failRestarted atomic.Bool
+	hFail.srv.Restart = func() { failRestarted.Store(true) }
+	failCh := make(chan error, 1)
+	if _, err := hFail.srv.ApplyUpdate(context.Background(), func(target string, err error) { failCh <- err }); err != nil {
+		t.Fatalf("fail ApplyUpdate start = %v", err)
+	}
+	select {
+	case err := <-failCh:
+		if err == nil {
+			t.Fatal("expected install failure")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("failure onDone was not called")
+	}
+	if failRestarted.Load() {
+		t.Fatal("restart triggered after failed install")
+	}
+
+	hDev := newHarness(t)
+	hDev.srv.Version = "dev"
+	hDev.srv.Updates = fakeReleases(t, "v0.2.0", []byte("x"))
+	hDev.srv.UpdateMode = UpdateModeSelf
+	if _, err := hDev.srv.ApplyUpdate(context.Background(), nil); !errors.Is(err, telegram.ErrUpdateDevBuild) {
+		t.Fatalf("dev ApplyUpdate = %v, want ErrUpdateDevBuild", err)
+	}
+
+	hUnsupported := newHarness(t)
+	hUnsupported.srv.Version = "v0.1.0"
+	hUnsupported.srv.Updates = fakeReleases(t, "v0.2.0", []byte("x"))
+	hUnsupported.srv.UpdateMode = ""
+	if _, err := hUnsupported.srv.ApplyUpdate(context.Background(), nil); !errors.Is(err, telegram.ErrUpdateUnsupported) {
+		t.Fatalf("unsupported ApplyUpdate = %v, want ErrUpdateUnsupported", err)
 	}
 }

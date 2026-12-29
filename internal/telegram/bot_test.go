@@ -928,3 +928,251 @@ func testIDToken(t *testing.T, email, accountID, plan string) string {
 	payload := base64.RawURLEncoding.EncodeToString(payloadRaw)
 	return header + "." + payload + ".sig"
 }
+
+type stubUpdater struct {
+	mu      sync.Mutex
+	can     bool
+	results []struct {
+		res      UpdateApplyResult
+		err      error
+		doneErr  error
+		callDone bool
+	}
+	calls int
+}
+
+func (s *stubUpdater) CanApplyUpdate() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.can
+}
+
+func (s *stubUpdater) ApplyUpdate(ctx context.Context, onDone func(target string, err error)) (UpdateApplyResult, error) {
+	s.mu.Lock()
+	idx := s.calls
+	s.calls++
+	if idx >= len(s.results) {
+		s.mu.Unlock()
+		return UpdateApplyResult{}, errors.New("unexpected call")
+	}
+	step := s.results[idx]
+	s.mu.Unlock()
+	if step.callDone && onDone != nil {
+		go func() {
+			time.Sleep(25 * time.Millisecond)
+			onDone(step.res.Target, step.doneErr)
+		}()
+	}
+	return step.res, step.err
+}
+
+func TestBotUpdateApplyCommands(t *testing.T) {
+	botToken := "123456789:BotSecretTokenUpd_0123456789abcdef"
+
+	var mu sync.Mutex
+	var sent []string
+	var queue []Update
+	var nextUpdateID int64 = 1
+	push := func(fromID, chatID int64, text string) {
+		mu.Lock()
+		queue = append(queue, Update{
+			UpdateID: nextUpdateID,
+			Message: &Message{
+				Date: time.Now().Unix(),
+				Chat: Chat{ID: chatID},
+				From: &User{ID: fromID},
+				Text: text,
+			},
+		})
+		nextUpdateID++
+		mu.Unlock()
+	}
+
+	tgSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/setMyCommands"):
+			_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
+		case strings.HasSuffix(r.URL.Path, "/getUpdates"):
+			var body struct {
+				Offset int64 `json:"offset"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			var batch []Update
+			for _, u := range queue {
+				if u.UpdateID >= body.Offset {
+					batch = append(batch, u)
+				}
+			}
+			queue = nil
+			mu.Unlock()
+			if len(batch) == 0 {
+				select {
+				case <-r.Context().Done():
+					return
+				case <-time.After(15 * time.Millisecond):
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": batch})
+		case strings.HasSuffix(r.URL.Path, "/sendMessage"):
+			var body struct {
+				Text string `json:"text"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			sent = append(sent, body.Text)
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":1}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer tgSrv.Close()
+
+	updSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"tag_name":"v0.7.5","html_url":"https://github.com/%s/releases/tag/v0.7.5","published_at":"2026-12-29T00:00:00Z"}`, update.Repo)
+	}))
+	defer updSrv.Close()
+
+	st, err := store.Open(t.TempDir(), bytes.Repeat([]byte{6}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.SaveTelegram(context.Background(), store.TelegramConfig{
+		ChatID:   "12345",
+		BotToken: botToken,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	updClient := update.NewClient()
+	updClient.APIBase = updSrv.URL
+	updClient.AllowHTTP = true
+
+	updater := &stubUpdater{
+		can: true,
+		results: []struct {
+			res      UpdateApplyResult
+			err      error
+			doneErr  error
+			callDone bool
+		}{
+			{res: UpdateApplyResult{Current: "v0.7.4", Target: "v0.7.5", Mode: "systemd"}},
+			{res: UpdateApplyResult{Current: "v0.7.4", Target: "v0.7.5", Mode: "self"}, callDone: true},
+			{res: UpdateApplyResult{Current: "v0.7.4", Target: "v0.7.5", Mode: "self"}, doneErr: errors.New("checksum mismatch"), callDone: true},
+			{res: UpdateApplyResult{Current: "v0.7.4"}, err: ErrUpdateBusy},
+			{res: UpdateApplyResult{Current: "v0.7.5"}, err: ErrAlreadyLatest},
+			{res: UpdateApplyResult{Current: "dev"}, err: ErrUpdateDevBuild},
+			{res: UpdateApplyResult{Current: "v0.7.4"}, err: ErrUpdateUnsupported},
+		},
+	}
+
+	bot := &Bot{
+		Store:        st,
+		Client:       NewClient(tgSrv.URL),
+		Updates:      updClient,
+		Updater:      updater,
+		Version:      "v0.7.4",
+		Log:          slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)),
+		pollTimeout:  1,
+		idleInterval: 20 * time.Millisecond,
+		retryInitial: 15 * time.Millisecond,
+		retryMax:     60 * time.Millisecond,
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		bot.Run(ctx)
+	}()
+
+	waitSent := func(n int) string {
+		t.Helper()
+		waitUntil(t, 3*time.Second, func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return len(sent) >= n
+		})
+		mu.Lock()
+		defer mu.Unlock()
+		return sent[n-1]
+	}
+
+	push(99999, 99999, "/update apply")
+	push(99999, 99999, "/update_apply")
+
+	push(12345, 12345, "/update")
+	msg := waitSent(1)
+	if !strings.Contains(msg, "/update apply") || !strings.Contains(msg, "/update_apply") || !strings.Contains(msg, "v0.7.5") {
+		t.Fatalf("check reply = %s", msg)
+	}
+
+	push(12345, 12345, "/update apply")
+	msg = waitSent(2)
+	if !strings.Contains(msg, "업데이트를 요청했습니다") || !strings.Contains(msg, "systemd") || !strings.Contains(msg, "v0.7.5") {
+		t.Fatalf("systemd apply reply = %s", msg)
+	}
+
+	push(12345, 12345, "/update_apply")
+	msg = waitSent(3)
+	if !strings.Contains(msg, "업데이트를 시작합니다") || !strings.Contains(msg, "v0.7.5") {
+		t.Fatalf("self apply start reply = %s", msg)
+	}
+	msg = waitSent(4)
+	if !strings.Contains(msg, "업데이트 설치 완료") || !strings.Contains(msg, "v0.7.5") {
+		t.Fatalf("self apply done reply = %s", msg)
+	}
+
+	push(12345, 12345, "/update now")
+	_ = waitSent(5)
+	msg = waitSent(6)
+	if !strings.Contains(msg, "업데이트 설치 실패") || !strings.Contains(msg, "checksum mismatch") {
+		t.Fatalf("self apply fail reply = %s", msg)
+	}
+
+	push(12345, 12345, "/update install")
+	msg = waitSent(7)
+	if !strings.Contains(msg, "이미 진행 중") {
+		t.Fatalf("busy reply = %s", msg)
+	}
+
+	push(12345, 12345, "/update 적용")
+	msg = waitSent(8)
+	if !strings.Contains(msg, "이미 최신 버전") {
+		t.Fatalf("already latest reply = %s", msg)
+	}
+
+	push(12345, 12345, "/update 실행")
+	msg = waitSent(9)
+	if !strings.Contains(msg, "개발 빌드") {
+		t.Fatalf("dev reply = %s", msg)
+	}
+
+	push(12345, 12345, "/update apply")
+	msg = waitSent(10)
+	if !strings.Contains(msg, "자동 업데이트할 수 없습니다") {
+		t.Fatalf("unsupported reply = %s", msg)
+	}
+
+	push(12345, 12345, "/update unknownarg")
+	msg = waitSent(11)
+	if !strings.Contains(msg, "사용법") {
+		t.Fatalf("usage reply = %s", msg)
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("bot loop did not exit")
+	}
+
+	updater.mu.Lock()
+	gotCalls := updater.calls
+	updater.mu.Unlock()
+	if gotCalls != 7 {
+		t.Fatalf("updater calls = %d, want 7", gotCalls)
+	}
+}
