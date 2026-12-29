@@ -145,6 +145,14 @@ func ValidateBotToken(raw string) error {
 }
 
 func (c *Client) Send(ctx context.Context, cfg store.TelegramConfig, text string) error {
+	return c.sendMessage(ctx, cfg, text, false)
+}
+
+func (c *Client) SendNoPreview(ctx context.Context, cfg store.TelegramConfig, text string) error {
+	return c.sendMessage(ctx, cfg, text, true)
+}
+
+func (c *Client) sendMessage(ctx context.Context, cfg store.TelegramConfig, text string, noPreview bool) error {
 	chatID := strings.TrimSpace(cfg.ChatID)
 	botToken := strings.TrimSpace(cfg.BotToken)
 	if err := ValidateChatID(chatID); err != nil {
@@ -152,6 +160,13 @@ func (c *Client) Send(ctx context.Context, cfg store.TelegramConfig, text string
 	}
 	if err := ValidateBotToken(botToken); err != nil {
 		return err
+	}
+	if noPreview {
+		return c.call(ctx, botToken, "sendMessage", map[string]any{
+			"chat_id":              chatID,
+			"text":                 text,
+			"link_preview_options": map[string]bool{"is_disabled": true},
+		}, nil, c.httpClient())
 	}
 	return c.call(ctx, botToken, "sendMessage", map[string]string{
 		"chat_id": chatID,
@@ -327,7 +342,7 @@ func FormatAutoRefreshMessage(event token.AutoRefreshEvent) string {
 		if email := strings.TrimSpace(event.Email); email != "" {
 			lines = append(lines, "계정: "+email)
 		}
-		lines = append(lines, "토큰 자동 연장이 중단되었습니다. 관리 화면이나 codex-gateway auth login 으로 다시 로그인해 주세요.")
+		lines = append(lines, "토큰 자동 연장이 중단되었습니다. /login 으로 바로 다시 로그인하거나, 관리 화면 또는 codex-gateway auth login 을 이용해 주세요.")
 	default:
 		return ""
 	}

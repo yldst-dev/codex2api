@@ -35,6 +35,7 @@ func (a *app) serve() error {
 	}()
 	codex := &codexversion.Watcher{Store: a.store}
 	go codex.Run(ctx)
+	oauthClient := oauth.NewClient("")
 	updClient := update.NewClient()
 	tgClient := telegram.NewClient("")
 	tgNotifier := &telegram.Notifier{Store: a.store, Client: tgClient}
@@ -43,6 +44,7 @@ func (a *app) serve() error {
 		Store:       a.store,
 		Client:      tgClient,
 		Tokens:      a.tokens,
+		OAuth:       oauthClient,
 		Keys:        a.keys,
 		Updates:     updClient,
 		GatewayAddr: runner.Addr,
@@ -118,7 +120,7 @@ func (a *app) serve() error {
 		Tokens:           a.tokens,
 		Keys:             a.keys,
 		Gateway:          runner,
-		OAuth:            oauth.NewClient(""),
+		OAuth:            oauthClient,
 		DataDir:          a.cfg.DataDir,
 		Listen:           a.cfg.Listen,
 		ListenLocked:     a.cfg.ListenLocked,

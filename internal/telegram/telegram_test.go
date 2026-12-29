@@ -75,6 +75,21 @@ func TestSendAndErrorSanitization(t *testing.T) {
 		t.Fatalf("request = %s %+v", gotPath, gotBody)
 	}
 
+	var gotRaw map[string]any
+	previewSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(data, &gotRaw)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer previewSrv.Close()
+	if err := NewClient(previewSrv.URL).SendNoPreview(context.Background(), store.TelegramConfig{ChatID: "12345", BotToken: botToken}, "https://auth.openai.com/oauth/authorize"); err != nil {
+		t.Fatal(err)
+	}
+	opts, _ := gotRaw["link_preview_options"].(map[string]any)
+	if gotRaw["chat_id"] != "12345" || opts["is_disabled"] != true {
+		t.Fatalf("no-preview request = %+v", gotRaw)
+	}
+
 	err = client.Send(context.Background(), store.TelegramConfig{ChatID: "999", BotToken: botToken}, "hello")
 	if err == nil || strings.Contains(err.Error(), botToken) || !strings.Contains(err.Error(), "chat not found") {
 		t.Fatalf("api error = %v", err)
@@ -170,7 +185,7 @@ func TestNotifierSendsAutoRefreshEventsAndSkipsWhenUnconfigured(t *testing.T) {
 	if !strings.Contains(texts[1], "자동 연장 실패") || !strings.Contains(texts[1], "2분 후") {
 		t.Fatalf("failed msg = %s", texts[1])
 	}
-	if !strings.Contains(texts[2], "재로그인 필요") {
+	if !strings.Contains(texts[2], "재로그인 필요") || !strings.Contains(texts[2], "/login") {
 		t.Fatalf("reauth msg = %s", texts[2])
 	}
 	if strings.Contains(logs.String(), botToken) {
